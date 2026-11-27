@@ -204,8 +204,15 @@
     noProxy = "127.0.0.1,localhost,::1";
   };
 
-  # Compatibility with programs that only check uppercase variants.
-  environment.variables = {
+  environment.variables = let
+    caBundle = "/etc/ssl/certs/ca-certificates.crt";
+  in {
+    # Use the guest's CA bundle for clients that ship their own roots.
+    NODE_EXTRA_CA_CERTS = caBundle; # Node.js (including Pi)
+    REQUESTS_CA_BUNDLE = caBundle;  # Python Requests
+    AWS_CA_BUNDLE = caBundle;       # AWS CLI / botocore
+
+    # Compatibility with programs that only check uppercase variants.
     HTTP_PROXY  = "http://10.0.2.100:8888";
     HTTPS_PROXY = "http://10.0.2.100:8888";
     NO_PROXY    = "127.0.0.1,localhost,::1";
