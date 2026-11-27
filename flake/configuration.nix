@@ -2,6 +2,7 @@
 
 {
   networking.hostName = "agent";
+  security.pki.certificateFiles = [ ./aibox-ca.pem ];
 
   # Nix is already part of NixOS. We only need to enable the modern CLI
   # and flakes.

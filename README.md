@@ -9,19 +9,32 @@ Required dependencies:
 - qemu-system-x86_64
 - ssh
 - git
-- tinyproxy
+- mitmproxy (`mitmdump`)
+- netcat (`nc` with `-z`)
 
 optional dependencies:
 - [Nix](https://nixos.org/)
 - rsync
 
 1. Run `./install.sh`
-2. Append the path to your qcow2 image to `~/.config/aibox/qcowpath`, or if you don't have one, build it with:
+2. Generate a dedicated signing CA **on the host**, from this repository's root:
+   ```bash
+   ca_dir="${XDG_CONFIG_HOME:-$HOME/.config}/aibox/mitmproxy"
+   (umask 077; mkdir -p "$ca_dir" && mitmdump --set "confdir=$ca_dir" --listen-host 127.0.0.1 --listen-port 0)
+   # Once it is listening, press Ctrl-C, then copy ONLY the public certificate:
+   cp "$ca_dir/mitmproxy-ca-cert.pem" flake/aibox-ca.pem
+   git add flake/aibox-ca.pem  # Git-backed Nix flakes need it in the index
+   ```
+   `mitmproxy-ca.pem` contains the signing key. Never copy it into the repo,
+   Nix store or guest. If using Comin, its configured remote must provide the
+   same public certificate and trust configuration on subsequent rebuilds.
+3. Build the image with that public CA (or append the path of an already
+   configured image to `${XDG_CONFIG_HOME:-$HOME/.config}/aibox/qcowpath`):
    ```bash
    cd flake
    ./build.sh
    ```
-3. Adapt the `connect` function in `aibox.sh` to your needs (it currently copies your neovim and tmux configurations into the VM)
+4. Adapt the `connect` function in `aibox.sh` to your needs (it currently copies your neovim and tmux configurations into the VM)
 
 From now on you can go into any git repository and run:
  - `aibox init` to set up a local copy for this specific repository
@@ -34,9 +47,17 @@ From now on you can go into any git repository and run:
 ## Architecture
 
 This project only consists of a few wrapper scripts which run the agent inside
-a VM using qemu, blocking all network access beside a local tinyproxy instance,
-which supports a domain witelist or blacklist as well as audit logging, so you
-can control and monitor the agent's network access.
+a VM using QEMU. In restricted mode, the guest's only network exit is a local
+`mitmdump` process. Each project has its own port, PID and diagnostic log
+(`.aibox/mitmdump.log`), but all instances sign with the same host-only CA.
+HTTPS interception is enabled; there is no domain allowlist or credential
+injection yet. Clients that ignore system roots or pin certificates may not work.
+
+For migration, stop any running box with the old launcher first. Existing
+project disks are not replaced by `init`: rebuild/update their NixOS trust
+configuration, or back them up and recreate them from the new image. To rotate
+the CA, stop all proxies, replace the host CA and repeat the public certificate
+and image steps above for every guest. No SSH provisioning is needed.
 
 It also offers a NixOS configuration from which you can build a reusable VM
 image if you want.

@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-global_config=~/.config/aibox
+global_config=${XDG_CONFIG_HOME:-$HOME/.config}/aibox
 global_qcow=$(tail --lines 1 "$global_config/qcowpath")
 project=$(git rev-parse --show-toplevel)
 name=$(basename "$project")
 local_config=$project/.aibox
 local_qcow=$local_config/aibox.qcow2
-local_tinyproxy=$local_config/tinyproxy.conf
+proxy_ca_dir=$global_config/mitmproxy
 local_qemu_pid=$local_config/qemu.pid
-local_tinyproxy_pid=$local_config/tinyproxy.pid
+proxy_pidfile=$local_config/mitmdump.pid
+proxy_log=$local_config/mitmdump.log
 ssh_port=$(cat "$local_config/ssh_port" 2>/dev/null || echo 2222)
 proxy_port=$(cat "$local_config/proxy_port" 2>/dev/null || echo 8888)
 ssh_opts="-p ${ssh_port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
@@ -20,12 +21,11 @@ init() {
         cp --reflink=auto "$global_qcow" "$local_qcow"
         chmod u+w "$local_qcow"
     }
-    ssh_port=$(shuf -i 1025-65536 -n 1)
-    proxy_port=$(shuf -i 1025-65536 -n 1)
+    readarray -t ports < <(shuf -i 1025-65535 -n 2)
+    ssh_port=${ports[0]}
+    proxy_port=${ports[1]}
     echo $ssh_port > "$local_config/ssh_port"
     echo $proxy_port > "$local_config/proxy_port"
-    AIBOX_DIR="$local_config" AIBOX_PORT="$proxy_port" envsubst < "$global_config/tinyproxy.conf" > "$local_tinyproxy"
-    cp "$global_config/tinyproxy.whitelist" "$local_config"
 }
 
 up() {
@@ -40,7 +40,28 @@ up() {
     # -display none -> no GUI
     # -nographic -> serial console directly without ssh
 
-    tinyproxy -c "$local_tinyproxy"
+    if [[ ! -s $proxy_ca_dir/mitmproxy-ca.pem ]]; then
+        echo "Missing signing CA in $proxy_ca_dir; follow the README setup first." >&2
+        return 1
+    fi
+    if [[ -e $proxy_pidfile ]] || nc -z 127.0.0.1 "$proxy_port"; then
+        echo 'Proxy PID file exists or port already in use; check .aibox before restarting.' >&2
+        return 1
+    fi
+    nohup mitmdump --listen-host 127.0.0.1 --listen-port "$proxy_port" \
+        --set "confdir=$proxy_ca_dir" --set flow_detail=0 --set onboarding=false \
+        </dev/null >>"$proxy_log" 2>&1 &
+    local pid=$!
+    echo "$pid" > "$proxy_pidfile"
+    trap 'kill "$(<"$proxy_pidfile")" 2>/dev/null || :; rm -f "$proxy_pidfile"' EXIT
+    for ((i=0; i<100; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        nc -z 127.0.0.1 "$proxy_port" && break
+        sleep 0.1
+    done
+    if ! kill -0 "$pid" 2>/dev/null || ! nc -z 127.0.0.1 "$proxy_port"; then
+        echo "Proxy startup failed; see $proxy_log" >&2; exit 1
+    fi
 
     qemu-system-x86_64 \
       -accel kvm \
@@ -51,13 +72,15 @@ up() {
       -m 4G \
       -smp 2 \
       -drive file="$local_qcow",format=qcow2,if=virtio \
-      -nic "user,model=virtio,hostfwd=tcp::${ssh_port}-:22,${net_restrict}guestfwd=tcp:10.0.2.100:8888-cmd:nc 127.0.0.1 ${proxy_port}"
+      -nic "user,model=virtio,hostfwd=tcp:127.0.0.1:${ssh_port}-:22,${net_restrict}guestfwd=tcp:10.0.2.100:8888-cmd:nc 127.0.0.1 ${proxy_port}"
+    trap - EXIT
 }
 
 down() {
     echo "Stopping AI box..."
     kill -TERM "$(cat "$local_qemu_pid")"
-    kill -TERM "$(cat "$local_tinyproxy_pid")"
+    kill -TERM "$(cat "$proxy_pidfile")"
+    rm -f "$proxy_pidfile"
 }
 
 connect() {

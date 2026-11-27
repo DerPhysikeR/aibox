@@ -7,5 +7,6 @@ qcow_out=$(
     --print-out-paths
 )
 
-touch ~/.config/aibox/qcowpath
-echo "$qcow_out/nixos.qcow2" >> ~/.config/aibox/qcowpath
+config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/aibox
+mkdir -p "$config_dir"
+echo "$qcow_out/nixos.qcow2" >> "$config_dir/qcowpath"
