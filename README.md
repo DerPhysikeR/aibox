@@ -33,7 +33,7 @@ optional dependencies:
    cd flake
    ./build.sh
    ```
-4. Adapt `connect` in `aibox.sh` to your needs. It syncs tmux; set `AIBOX_SYNC_NVIM=1` to also sync Neovim.
+4. Adapt `connect` in `aibox.sh` to your needs. It syncs both tmux and Neovim configurations.
 
 From now on you can go into any git repository and run:
  - `aibox init` to create a private `.aibox/workspace` and assign project ports (existing boxes keep their storage and ports)

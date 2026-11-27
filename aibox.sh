@@ -176,14 +176,12 @@ connect() {
        "agent@localhost:.config/tmux/"
    ssh $ssh_opts agent@localhost \
        "./.config/tmux/plugins/tpm/bin/install_plugins"
-   if [[ ${AIBOX_SYNC_NVIM:-0} == 1 ]]; then
-       rsync -av \
+   rsync -av \
        --delete \
        --mkpath \
        -e "ssh $ssh_opts" \
        "$HOME/.config/nvim/" \
        "agent@localhost:.config/nvim/"
-   fi
 
     git_name=$(git config --get user.name)
     git_email=$(git config --get user.email)
