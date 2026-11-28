@@ -1,5 +1,5 @@
 {
-  description = "Disposable OpenCode agent VM";
+  description = "Disposable AI agent VM";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
