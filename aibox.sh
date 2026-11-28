@@ -6,7 +6,6 @@ umask 077
 project=$(git rev-parse --show-toplevel)
 name=$(basename "$project")
 local_config=$project/.aibox
-local_qcow=$local_config/aibox.qcow2
 proxy_ca_dir=$global_config/mitmproxy
 local_qemu_pid=$local_config/qemu.pid
 proxy_pidfile=$local_config/mitmdump.pid
@@ -16,27 +15,16 @@ proxy_port=$(cat "$local_config/proxy_port" 2>/dev/null || echo 8888)
 ssh_opts="-p ${ssh_port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
 
 workspace=$local_config/workspace
-modefile=$local_config/storage-mode
 
-storage_mode() {
-    if [[ -f $modefile && $(<"$modefile") == workspace ]]; then echo workspace
-    elif [[ ! -e $modefile && -f $local_qcow ]]; then echo legacy
-    else echo 'Unknown/uninitialized storage mode; inspect .aibox first.' >&2; return 1
-    fi
-}
-
-mark_workspace() {
-    printf '%s\n' workspace > "$modefile.new"
-    mv -T "$modefile.new" "$modefile"
+require_workspace() {
+    [[ -d $workspace && ! -L $workspace ]] || { echo 'Missing or invalid workspace.' >&2; return 1; }
 }
 
 init() {
-    if [[ -e $local_qcow || -e $modefile ]]; then
-        storage_mode >/dev/null
-    else
-        mkdir "$workspace"  # never adopt an unknown existing directory
-        mark_workspace
+    if [[ ! -e $workspace && ! -e $local_config/ssh_port && ! -e $local_config/proxy_port ]]; then
+        mkdir "$workspace"
     fi
+    require_workspace
     [[ ! -f $local_config/ssh_port || ! -f $local_config/proxy_port ]] || return 0
     readarray -t ports < <(shuf -i 1025-65535 -n 2)
     ssh_port=${ports[0]}
@@ -52,23 +40,11 @@ up() {
         echo "WARNING: network restriction disabled, the VM has full internet access."
     fi
 
-    local mode disk share= snapshot= base
-    local -a devices=()
-    mode=$(storage_mode)
+    local base disk
+    require_workspace
     [[ ! -e $local_qemu_pid ]] || { echo 'Check existing qemu.pid before starting.' >&2; return 1; }
-    if [[ ${2:-} == migrate ]]; then
-        disk=$local_qcow; share=$3; snapshot=,snapshot=on
-    elif [[ $mode == workspace ]]; then
-        [[ -d $workspace && ! -L $workspace ]] || { echo 'Missing or invalid workspace.' >&2; return 1; }
-        base=$(realpath -e "$global_config/workspace-image") || { echo 'Build a workspace-capable image with flake/build.sh.' >&2; return 1; }
-        disk=$base/nixos.qcow2; share=$workspace; snapshot=,snapshot=on
-        devices+=(-smbios type=1,product=aibox-workspace)
-    else
-        disk=$local_qcow
-    fi
-    if [[ -n $share ]]; then
-        devices+=(-virtfs "local,path=${share//,/,,},mount_tag=aibox-home,security_model=mapped-xattr,id=home")
-    fi
+    base=$(realpath -e "$global_config/workspace-image") || { echo 'Build the base image with flake/build.sh.' >&2; return 1; }
+    disk=$base/nixos.qcow2
     echo "Starting AI box..."
 
     # -display none -> no GUI
@@ -97,10 +73,9 @@ up() {
         echo "Proxy startup failed; see $proxy_log" >&2; exit 1
     fi
 
-    if [[ -n ${base:-} ]]; then
-        nix-store --add-root "$local_config/running-image" --realise "$base" >/dev/null
-    fi
+    nix-store --add-root "$local_config/running-image" --realise "$base" >/dev/null
     cd "$local_config"
+    # Already-built workspace images use the SMBIOS product to enable the home mount.
     qemu-system-x86_64 \
       -monitor unix:monitor.sock,server=on,wait=off \
       -accel kvm \
@@ -110,8 +85,9 @@ up() {
       -display none \
       -m 4G \
       -smp 2 \
-      -drive "file=${disk//,/,,},format=qcow2,if=virtio$snapshot" \
-      "${devices[@]}" 9>&- \
+      -drive "file=${disk//,/,,},format=qcow2,if=virtio,snapshot=on" \
+      -smbios type=1,product=aibox-workspace \
+      -virtfs "local,path=${workspace//,/,,},mount_tag=aibox-home,security_model=mapped-xattr,id=home" 9>&- \
       -nic "user,model=virtio,hostfwd=tcp:127.0.0.1:${ssh_port}-:22,${net_restrict}guestfwd=tcp:10.0.2.100:8888-cmd:nc 127.0.0.1 ${proxy_port}"
     trap - EXIT
 }
@@ -135,36 +111,6 @@ down() {
     fi
     kill -TERM "$(<"$proxy_pidfile")" || :
     rm -f "$proxy_pidfile" "$local_qemu_pid" "$local_config/running-image"
-}
-
-migrate() {
-    [[ $(storage_mode) == legacy && ! -e $workspace && ! -L $workspace && ! -e $local_qemu_pid && ! -e $proxy_pidfile ]] || {
-        echo 'Migration requires a stopped legacy box and no workspace.' >&2; return 1
-    }
-    [[ -f $global_config/workspace-image/nixos.qcow2 ]] || { echo 'Run flake/build.sh first.' >&2; return 1; }
-    local stage
-    stage=$(mktemp -d "$local_config/workspace.migrate.XXXXXX")
-    # Boot the old disk with all writes redirected to a temporary snapshot.
-    # Do the copy inside the guest so QEMU encodes guest ownership and links.
-    up '' migrate "$stage"
-    echo "Waiting for migration VM (on failure: run aibox down and inspect $stage)..."
-    for ((i=0; i<90; i++)); do
-        ssh $ssh_opts -o BatchMode=yes -o ConnectTimeout=2 agent@localhost true 2>/dev/null && break
-        sleep 1
-    done
-    ssh $ssh_opts agent@localhost 'sudo bash -se' <<'COPY'
-set -eu
-dst=$(mktemp -d /run/aibox-migrate.XXXXXX)
-mount -t 9p -o trans=virtio,version=9p2000.L,cache=mmap aibox-home "$dst"
-rsync -aHAX --numeric-ids /home/agent/ "$dst/"
-changes=$(rsync -aHAXnci --delete --numeric-ids /home/agent/ "$dst/")
-[[ -z $changes ]] || { echo 'Home verification failed' >&2; exit 1; }
-umount "$dst"
-COPY
-    down
-    mv -T "$stage" "$workspace"
-    mark_workspace
-    echo "Migration complete. Original disk retained at $local_qcow"
 }
 
 connect() {
@@ -220,20 +166,17 @@ repoinit() {
 }
 
 usage() {
-    echo "Usage: aibox {init|up [--no-restrict]|down|migrate|connect|repoinit}"
+    echo "Usage: aibox {init|up [--no-restrict]|down|connect|repoinit}"
 }
 
 case "${1:-}" in
-    init|up|down|migrate)
+    init|up|down)
         mkdir -p "$local_config"
         exec 9>"$local_config/launcher.lock"
         flock -n 9 || { echo 'Another launcher operation is in progress.' >&2; exit 1; }
         ;;
 esac
 case "${1:-}" in
-    migrate)
-        migrate
-        ;;
     init)
         init
         ;;

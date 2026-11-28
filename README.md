@@ -26,8 +26,7 @@ optional dependencies:
    git add flake/aibox-ca.pem  # Git-backed Nix flakes need it in the index
    ```
    `mitmproxy-ca.pem` contains the signing key. Never copy it into the repo,
-   Nix store or guest. If using Comin, its configured remote must provide the
-   same public certificate and trust configuration on subsequent rebuilds.
+   Nix store or guest.
 3. Build the shared workspace-capable image with that public CA:
    ```bash
    cd flake
@@ -54,7 +53,7 @@ injection yet. Clients that ignore system roots or pin certificates may not work
 
 ### Storage and updates
 
-New boxes boot the last image built by `flake/build.sh` in QEMU snapshot mode.
+All boxes boot the last image built by `flake/build.sh` in QEMU snapshot mode.
 Root writes go to a temporary overlay and disappear when QEMU exits. `/home/agent`
 persists in `.aibox/workspace`; nothing else is exported. `repoinit` still creates
 both the agent checkout and its bare Git remote there. You can inspect ordinary
@@ -65,33 +64,9 @@ stores guest permissions in extended attributes and encodes symlinks as files;
 host Git mode/link diffs can be misleading. Preserve xattrs in workspace backups.
 
 Run `flake/build.sh` from `flake/` to publish an updated base. The next `up`
-uses it; running boxes keep their pinned base until `down`. Comin is installed
-but no longer started at boot. In an updated legacy guest, `sudo systemctl start
-comin.service` resumes polling the signed remote (`journalctl -fu comin` for
-progress). System changes in disposable guests won't survive shutdown. To rotate
-the CA, stop the proxies, replace the host CA, rebuild with the new public
-certificate, and update trust on any remaining legacy disks.
-
-### Existing boxes
-
-Stop running VMs before changing launchers. An unmarked `.aibox/aibox.qcow2`
-continues booting as a **persistent legacy disk**, even if a workspace directory
-exists. `init` never replaces it. To migrate:
-
-1. Back up the legacy disk, stop the box, and build the new base. Save anything
-   important outside `/home/agent` separately (including Nix store paths that
-   home symlinks or profiles depend on).
-2. Run `aibox migrate`. It boots a temporary snapshot of the old disk, uses SSH
-   and guest rsync to copy the home (including dotfiles, links and `.remotes`)
-   into a fresh staging share, and checks contents and metadata. Don't connect
-   to the guest or change its home during migration. It shuts down before
-   publishing `workspace` and setting `storage-mode`. On failure the legacy
-   disk stays unchanged; stop any migration VM and move aside the staging
-   directory (or unpublished `workspace`) before retrying.
-3. Run `aibox up`, check your files, then `aibox down`. Delete the old disk
-   **only after verification** to reclaim space. To roll back while you still
-   have the disk, stop the VM and remove `.aibox/storage-mode`. Changes made
-   since migration stay in `workspace`; they aren't merged into the old disk.
+uses it; running boxes keep their pinned base until `down`. To rotate the CA,
+stop the boxes, replace the host CA, and rebuild with the new public certificate
+before starting them again.
 
 ## Why not just run it directly
 

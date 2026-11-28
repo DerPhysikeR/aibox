@@ -11,27 +11,6 @@
     "flakes"
   ];
 
-  # ---------------------------------------------------------------------------
-  # Comin
-  # ---------------------------------------------------------------------------
-
-  services.comin = {
-    enable = true;
-    repositorySubdir = "flake";
-    remotes = [
-      {
-        name = "origin";
-        url = "https://github.com/DerPhysikeR/aibox.git";
-        branches.main.name = "main";
-      }
-    ];
-    sshAllowedSignersPath = "/etc/comin/allowed-signers";
-  };
-
-  # Keep the unit startable for legacy guests, but don't poll on boot.
-  systemd.services.comin.wantedBy = lib.mkForce [];
-
-  # Legacy launchers do not set this SMBIOS product and keep their disk home.
   # SSH must not admit a session on a disposable root if mounting fails.
   systemd.services.aibox-home = {
     before = [ "sshd.service" ];
@@ -39,19 +18,11 @@
     serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
     path = [ pkgs.coreutils pkgs.util-linux ];
     script = ''
-      product=$(cat /sys/class/dmi/id/product_name)
-      if [ "$product" = aibox-workspace ]; then
-        mount -t 9p -o trans=virtio,version=9p2000.L,cache=mmap,nodev,nosuid aibox-home /home/agent
-        chown agent:users /home/agent
-        chmod 0700 /home/agent
-      fi
+      mount -t 9p -o trans=virtio,version=9p2000.L,cache=mmap,nodev,nosuid aibox-home /home/agent
+      chown agent:users /home/agent
+      chmod 0700 /home/agent
     '';
   };
-
-  # OpenSSH allowed signers format: principal, key type, then public key.
-  environment.etc."comin/allowed-signers".text = ''
-    reiter.paul@gmail.com sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGQS9vFxqrm2RCuMYVQCKMwvWAkX4MfU++9Y8tIg0uaWAAAADHNzaDpwZXJzb25hbA==
-  '';
 
   # ---------------------------------------------------------------------------
   # User
