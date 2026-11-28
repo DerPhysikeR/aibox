@@ -127,6 +127,7 @@
     # Editors / coding agents
     neovim
     llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.pi
+    llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code
 
     # Development environments
     devenv
