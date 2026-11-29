@@ -58,11 +58,17 @@ exact domain to a command and arguments that print the bearer token on the host:
 
 ```json
 {
-  "api.example.com": ["op", "read", "op://Development/example-api/token"]
+  "api.example.com": ["gopass", "show", "-o", "development/example-api/token"],
+  "gitlab.example.com": {
+    "command": ["gopass", "show", "-o", "development/gitlab/token"],
+    "git_username": "oauth2"
+  }
 }
 ```
 
-`aibox up` loads the file. If the box is running, restart it to apply changes.
+Set `git_username` to use the token as the HTTPS password for Git clone/fetch
+on that host (`oauth2` for GitLab OAuth tokens). Other requests still use Bearer auth.
+Restart the box to load changes, then use the normal HTTPS clone URL.
 
 ### Storage and updates
 

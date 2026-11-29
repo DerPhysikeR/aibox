@@ -1,4 +1,5 @@
 """Host-side mitmdump addon. Only the launcher selects the command file."""
+import base64
 import json
 import os
 import re
@@ -17,14 +18,28 @@ def load_rules(path):
     rules = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(rules, dict):
         raise ValueError
-    for domain, argv in rules.items():
+    parsed = {}
+    for domain, entry in rules.items():
         if not DOMAIN.fullmatch(domain) or len(domain) > 253:
             raise ValueError
+        username = None
+        if isinstance(entry, dict):
+            if 'command' not in entry or entry.keys() - {'command', 'git_username'}:
+                raise ValueError
+            argv = entry['command']
+            if 'git_username' in entry:
+                username = entry['git_username']
+                # Basic uses ':' to separate the username from the password.
+                if not isinstance(username, str) or not re.fullmatch(r'[!-9;-~]+', username):
+                    raise ValueError
+        else:
+            argv = entry
         if not isinstance(argv, list) or not argv or not all(
             isinstance(arg, str) and arg and '\0' not in arg for arg in argv
         ):
             raise ValueError
-    return rules
+        parsed[domain] = (argv, username)
+    return parsed
 
 
 def load(loader):
@@ -41,7 +56,7 @@ token_cache = {}
 
 def token_for(domain):
     if domain not in token_cache:
-        result = subprocess.run(rules[domain], stdin=subprocess.DEVNULL,
+        result = subprocess.run(rules[domain][0], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 cwd=Path.home(), timeout=10, check=True)
         token = result.stdout.removesuffix(b'\n').removesuffix(b'\r')
@@ -49,6 +64,12 @@ def token_for(domain):
             raise ValueError
         token_cache[domain] = token.decode('ascii')
     return token_cache[domain]
+
+
+def is_git_fetch(req):
+    path, _, query = req.path.partition('?')
+    return ((req.method == 'GET' and path.endswith('/info/refs') and query == 'service=git-upload-pack')
+            or (req.method == 'POST' and path.endswith('/git-upload-pack')))
 
 
 def requestheaders(flow):
@@ -69,6 +90,12 @@ def requestheaders(flow):
         return
 
     try:
-        req.headers['authorization'] = 'Bearer ' + token_for(domain)
+        token = token_for(domain)
+        username = rules[domain][1]
+        if username is not None and is_git_fetch(req):
+            encoded = base64.b64encode(f'{username}:{token}'.encode('ascii')).decode('ascii')
+            req.headers['authorization'] = 'Basic ' + encoded
+        else:
+            req.headers['authorization'] = 'Bearer ' + token
     except (OSError, ValueError, subprocess.SubprocessError):
         flow.response = http.Response.make(502, b'Credential lookup failed')
