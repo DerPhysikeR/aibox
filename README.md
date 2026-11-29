@@ -42,6 +42,26 @@ From now on you can go into any git repository and run:
  - `aibox repoinit` to set up the git remote inside the VM and a working copy for the agent
  - `aibox connect` to connect to the VM over SSH to work on your project
 
+### Using the `aibox` Git remote across restarts
+
+The VM generates a fresh SSH host key after each `aibox down` / `aibox up`.
+Unlike `aibox connect`, `git push aibox` and `git pull aibox` use your host's
+normal SSH settings, so Git may report that the host key has changed.
+
+On a trusted workstation, you can skip host authentication for `agent@localhost`
+by adding this to `~/.ssh/config` before any `Host *` defaults:
+
+```sshconfig
+Match originalhost localhost user agent
+    NoHostAuthenticationForLocalhost yes
+    ForwardAgent no
+```
+
+This covers all project ports without changing the remote URL. It also covers
+any other SSH connection to `agent@localhost`, not just aibox. QEMU binds the
+port to loopback, but if another local process takes the port while the VM is
+down, SSH won't detect the impersonation and a push could send it your code.
+
 ## Architecture
 
 This project only consists of a few wrapper scripts which run the agent inside
