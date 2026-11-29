@@ -120,6 +120,7 @@
     htop
     fzf
     glab
+    tuicr
 
     # Container tooling
     podman
