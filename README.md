@@ -48,8 +48,21 @@ This project only consists of a few wrapper scripts which run the agent inside
 a VM using QEMU. In restricted mode, the guest's only network exit is a local
 `mitmdump` process. Each project has its own port, PID and diagnostic log
 (`.aibox/mitmdump.log`), but all instances sign with the same host-only CA.
-HTTPS interception is enabled; there is no domain allowlist or credential
-injection yet. Clients that ignore system roots or pin certificates may not work.
+HTTPS interception is enabled; there is no domain allowlist. Clients that ignore
+system roots or pin certificates may not work.
+
+### Optional per-project bearer tokens
+
+After `aibox init`, create `.aibox/credentials.json` in your project root. Map each
+exact domain to a command and arguments that print the bearer token on the host:
+
+```json
+{
+  "api.example.com": ["op", "read", "op://Development/example-api/token"]
+}
+```
+
+`aibox up` loads the file. If the box is running, restart it to apply changes.
 
 ### Storage and updates
 

@@ -24,6 +24,7 @@ echo original > .aibox/workspace/keep
 ports=$(cksum .aibox/*_port)
 "$launcher" init
 [[ $(cksum .aibox/*_port) == "$ports" && $(<.aibox/workspace/keep) == original ]]
+printf '{}\n' > .aibox/credentials.json
 "$launcher" up
 grep -Fxq "file=$config/workspace-image/nixos.qcow2,format=qcow2,if=virtio,snapshot=on" .aibox/args
 grep -Fxq 'type=1,product=aibox-workspace' .aibox/args

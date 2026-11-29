@@ -58,7 +58,14 @@ up() {
         echo 'Proxy PID file exists or port already in use; check .aibox before restarting.' >&2
         return 1
     fi
-    nohup mitmdump --listen-host 127.0.0.1 --listen-port "$proxy_port" \
+    local credentials="$local_config/credentials.json"
+    local -a credential_args=()
+    if [[ -e $credentials || -L $credentials ]]; then
+        [[ -f $credentials && ! -L $credentials && ! -L $local_config ]] || { echo 'Expected a regular .aibox/credentials.json file.' >&2; return 1; }
+        export AIBOX_CREDENTIALS="$credentials"
+        credential_args=(-s "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/credentials.py" --set ssl_insecure=false)
+    fi
+    nohup mitmdump "${credential_args[@]}" --listen-host 127.0.0.1 --listen-port "$proxy_port" \
         --set "confdir=$proxy_ca_dir" --set flow_detail=0 --set onboarding=false \
         9>&- </dev/null >>"$proxy_log" 2>&1 &
     local pid=$!
