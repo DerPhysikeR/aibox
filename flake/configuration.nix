@@ -184,6 +184,7 @@
     # Use the guest's CA bundle for clients that ship their own roots.
     NODE_EXTRA_CA_CERTS = caBundle; # Node.js (including Pi)
     REQUESTS_CA_BUNDLE = caBundle;  # Python Requests
+    UV_SYSTEM_CERTS = "true";       # uv
     AWS_CA_BUNDLE = caBundle;       # AWS CLI / botocore
 
     # Compatibility with programs that only check uppercase variants.
