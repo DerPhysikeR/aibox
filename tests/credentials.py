@@ -28,42 +28,39 @@ class Injection(unittest.TestCase):
                        client_conn=NS(tls=True, sni=domain), response=None)
 
     def test_inject(self):
-        self.req.headers['authorization'] = 'old'
-        addon.requestheaders(self.flow)
-        self.assertEqual(self.req.headers['authorization'], 'Bearer test-token')
+        def basic(password):
+            return 'Basic ' + base64.b64encode(('my-user:' + password).encode()).decode()
 
-    def test_git_default_is_bearer(self):
-        self.req.path = '/repo/info/refs?service=git-upload-pack'
-        addon.requestheaders(self.flow)
-        self.assertEqual(self.req.headers['authorization'], 'Bearer test-token')
-
-    def test_git_username(self):
-        config = '{"api.example.com":{"command":["printf","test-token"],"git_username":"my-user"}}'
-        addon.rules = addon.load_rules(Mock(read_text=Mock(return_value=config)))
-        basic = 'Basic ' + base64.b64encode(b'my-user:test-token').decode()
-        bearer = 'Bearer test-token'
-        for method, path, expected in [
-            ('GET', '/group/project.git/info/refs?service=git-upload-pack', basic),
-            ('POST', '/group/project.git/git-upload-pack', basic),
-            ('GET', '/api/v4/user', bearer),
-            ('GET', '/other/project/info/refs?service=git-upload-pack', basic),
-            ('GET', '/other/project/git-upload-pack', bearer),
-            ('POST', '/group/project.git/git-receive-pack', bearer),
-            ('GET', '/group/project.git/info/refs?service=git-receive-pack', bearer),
-        ]:
-            self.req.method, self.req.path = method, path
+        for header, template in [('authorization', 'Bearer {}'.format), ('authorization', 'token {}'.format),
+                                 ('authorization', basic), ('private-token', str)]:
+            self.req.headers[header] = template(addon.PLACEHOLDER)
             addon.requestheaders(self.flow)
-            self.assertEqual(self.req.headers['authorization'], expected)
+            self.assertEqual(self.req.headers[header], template('test-token'))
+
+    def test_only_exact_credentials(self):
+        self.req.path = '/repo/info/refs?service=git-upload-pack'
+        self.req.headers['x-note'] = addon.PLACEHOLDER
+        self.req.headers['private-token'] = addon.PLACEHOLDER + '-suffix'
+        with patch.object(addon, 'token_for') as lookup:
+            for auth in (None, 'Bearer existing', 'Basic !!!', 'Basic dXNlcjpwdw=='):
+                if auth:
+                    self.req.headers['authorization'] = auth
+                before = self.req.headers.copy()
+                addon.requestheaders(self.flow)
+                self.assertEqual(self.req.headers, before)
+                self.assertIsNone(self.flow.response)
+            lookup.assert_not_called()
 
     def test_cache_per_domain(self):
         first, second = self.req.host, 'other.example.com'
-        addon.rules[second] = (['printf', 'another-token'], None)
+        addon.rules[second] = ['printf', 'another-token']
         with patch.object(addon.subprocess, 'run', wraps=addon.subprocess.run) as run:
             for domain in (first, second, first, second):
                 self.assertEqual(addon.token_for(domain), 'test-token' if domain == first else 'another-token')
             self.assertEqual(run.call_count, 2)
 
     def test_scope(self):
+        self.req.headers['private-token'] = addon.PLACEHOLDER
         with patch.object(addon.subprocess, 'run') as run:
             for scheme, host, port in [('http', self.req.host, 443), ('https', self.req.host, 8443),
                                        ('https', 'sub.api.example.com', 443)]:
@@ -73,6 +70,7 @@ class Injection(unittest.TestCase):
             run.assert_not_called()
 
     def test_spoofed_destination(self):
+        self.req.headers['private-token'] = addon.PLACEHOLDER
         self.flow.server_conn.address = ('other.example.com', 443)
         with patch.object(addon.subprocess, 'run') as run:
             addon.requestheaders(self.flow)
@@ -80,8 +78,9 @@ class Injection(unittest.TestCase):
         self.assertEqual(self.flow.response, 403)
 
     def test_fail_closed(self):
+        self.req.headers['private-token'] = addon.PLACEHOLDER
         for argv in [['false'], ['printf', 'first\nsecond']]:
-            addon.rules[self.req.host] = (argv, None)
+            addon.rules[self.req.host] = argv
             addon.requestheaders(self.flow)
             self.assertEqual(self.flow.response, 502)
             self.assertNotIn('authorization', self.req.headers)

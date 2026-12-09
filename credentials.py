@@ -12,6 +12,7 @@ from mitmproxy import http
 # Canonical ASCII DNS names (use punycode for internationalized domains).
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 DOMAIN = re.compile(rf"{LABEL}(?:\.{LABEL})*")
+PLACEHOLDER = 'AIBOX_AUTH_TOKEN'
 
 
 def load_rules(path):
@@ -22,14 +23,13 @@ def load_rules(path):
     for domain, entry in rules.items():
         if not DOMAIN.fullmatch(domain) or len(domain) > 253:
             raise ValueError
-        username = None
         if isinstance(entry, dict):
             if 'command' not in entry or entry.keys() - {'command', 'git_username'}:
                 raise ValueError
             argv = entry['command']
             if 'git_username' in entry:
                 username = entry['git_username']
-                # Basic uses ':' to separate the username from the password.
+                # Accept legacy configs; Basic now uses the client-supplied username.
                 if not isinstance(username, str) or not re.fullmatch(r'[!-9;-~]+', username):
                     raise ValueError
         else:
@@ -38,7 +38,7 @@ def load_rules(path):
             isinstance(arg, str) and arg and '\0' not in arg for arg in argv
         ):
             raise ValueError
-        parsed[domain] = (argv, username)
+        parsed[domain] = argv
     return parsed
 
 
@@ -56,7 +56,7 @@ token_cache = {}
 
 def token_for(domain):
     if domain not in token_cache:
-        result = subprocess.run(rules[domain][0], stdin=subprocess.DEVNULL,
+        result = subprocess.run(rules[domain], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 cwd=Path.home(), timeout=10, check=True)
         token = result.stdout.removesuffix(b'\n').removesuffix(b'\r')
@@ -66,10 +66,20 @@ def token_for(domain):
     return token_cache[domain]
 
 
-def is_git_fetch(req):
-    path, _, query = req.path.partition('?')
-    return ((req.method == 'GET' and path.endswith('/info/refs') and query == 'service=git-upload-pack')
-            or (req.method == 'POST' and path.endswith('/git-upload-pack')))
+def replace_authorization(value, domain):
+    scheme, _, credential = value.partition(' ')
+    if scheme.lower() in ('bearer', 'token') and credential == PLACEHOLDER:
+        return f'{scheme} {token_for(domain)}'
+    if scheme.lower() == 'basic':
+        try:
+            decoded = base64.b64decode(credential, validate=True)
+        except ValueError:
+            return None
+        username, _, password = decoded.partition(b':')
+        if password == PLACEHOLDER.encode('ascii'):
+            pair = username + b':' + token_for(domain).encode('ascii')
+            return scheme + ' ' + base64.b64encode(pair).decode('ascii')
+    return None
 
 
 def requestheaders(flow):
@@ -90,12 +100,12 @@ def requestheaders(flow):
         return
 
     try:
-        token = token_for(domain)
-        username = rules[domain][1]
-        if username is not None and is_git_fetch(req):
-            encoded = base64.b64encode(f'{username}:{token}'.encode('ascii')).decode('ascii')
-            req.headers['authorization'] = 'Basic ' + encoded
-        else:
-            req.headers['authorization'] = 'Bearer ' + token
+        auth = req.headers.get_all('authorization')
+        if len(auth) == 1:
+            replacement = replace_authorization(auth[0], domain)
+            if replacement is not None:
+                req.headers['authorization'] = replacement
+        if req.headers.get_all('private-token') == [PLACEHOLDER]:
+            req.headers['private-token'] = token_for(domain)
     except (OSError, ValueError, subprocess.SubprocessError):
         flow.response = http.Response.make(502, b'Credential lookup failed')

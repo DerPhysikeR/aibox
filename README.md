@@ -71,24 +71,37 @@ a VM using QEMU. In restricted mode, the guest's only network exit is a local
 HTTPS interception is enabled; there is no domain allowlist. Clients that ignore
 system roots or pin certificates may not work.
 
-### Optional per-project bearer tokens
+### Optional per-project HTTPS tokens
 
 After `aibox init`, create `.aibox/credentials.json` in your project root. Map each
-exact domain to a command and arguments that print the bearer token on the host:
+exact destination hostname to a host-side command that prints its token:
 
 ```json
 {
-  "api.example.com": ["gopass", "show", "-o", "development/example-api/token"],
-  "gitlab.example.com": {
-    "command": ["gopass", "show", "-o", "development/gitlab/token"],
-    "git_username": "oauth2"
-  }
+  "api.github.com": ["gopass", "show", "-o", "development/github/token"],
+  "gitlab.example.com": ["gopass", "show", "-o", "development/gitlab/token"]
 }
 ```
 
-Set `git_username` to use the token as the HTTPS password for Git clone/fetch
-on that host (`oauth2` for GitLab OAuth tokens). Other requests still use Bearer auth.
-Restart the box to load changes, then use the normal HTTPS clone URL.
+Restart the box to load changes. Inside the VM, use the public placeholder
+`AIBOX_AUTH_TOKEN` for any configured host. For example:
+
+```sh
+curl -H 'Authorization: Bearer AIBOX_AUTH_TOKEN' https://api.github.com/user
+GITLAB_TOKEN=AIBOX_AUTH_TOKEN glab api --hostname gitlab.example.com user
+```
+
+For Git over HTTPS, supply the usual username (`oauth2` for GitLab OAuth) and
+`AIBOX_AUTH_TOKEN` as the password. The legacy `git_username` setting is still
+accepted, but the client now supplies the username. Previously automatic token
+injection now requires the placeholder.
+
+The proxy selects the secret by verified HTTPS destination (port 443), not by
+placeholder. Configure Git and API hosts separately if they differ. Only an exact
+Bearer or token credential in `Authorization`, the password in Basic auth, or a
+`PRIVATE-TOKEN` header value is replaced. URLs, bodies and unrelated headers
+are never searched. The agent can use the configured credentials on those hosts,
+so keep the host tokens narrowly scoped.
 
 ### Storage and updates
 
