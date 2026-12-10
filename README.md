@@ -92,9 +92,20 @@ GITLAB_TOKEN=AIBOX_AUTH_TOKEN glab api --hostname gitlab.example.com user
 ```
 
 For Git over HTTPS, supply the usual username (`oauth2` for GitLab OAuth) and
-`AIBOX_AUTH_TOKEN` as the password. The legacy `git_username` setting is still
-accepted, but the client now supplies the username. Previously automatic token
-injection now requires the placeholder.
+`AIBOX_AUTH_TOKEN` as the password. For noninteractive Git commands, configure
+Git **inside the VM** once per HTTPS host (replace `gitlab.example.com`):
+
+```sh
+git config --global credential.https://gitlab.example.com.username oauth2
+git config --global credential.https://gitlab.example.com.helper \
+  '!f() { if test "$1" = get; then echo password=AIBOX_AUTH_TOKEN; fi; }; f'
+```
+
+Then use a plain HTTPS remote URL, with no username or password embedded. Git
+asks its credential helpers when the server challenges it; without a helper or
+interactive credentials, it can fail before sending any Basic header. The
+legacy `git_username` proxy setting is still accepted, but the client now
+supplies the username.
 
 The proxy selects the secret by verified HTTPS destination (port 443), not by
 placeholder. Configure Git and API hosts separately if they differ. Only an exact
