@@ -62,6 +62,22 @@
     };
   };
 
+  # The host attaches to the default Herdr session over the existing SSH link.
+  systemd.services.herdr = {
+    description = "Headless Herdr session for agent";
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "aibox-home.service" ];
+    after = [ "aibox-home.service" ];
+    serviceConfig = {
+      User = "agent";
+      WorkingDirectory = "/home/agent";
+      # Give panes the same tools, proxy and CA settings as an agent login.
+      ExecStart = "${pkgs.zsh}/bin/zsh -lc 'exec ${pkgs.herdr}/bin/herdr server'";
+      Restart = "on-failure";
+      RestartSec = "2s";
+    };
+  };
+
   # SSH is automatically handled appropriately by the NixOS firewall when
   # services.openssh is enabled.
   networking.firewall.enable = true;
@@ -113,6 +129,7 @@
     zsh-completions
     starship
     tmux
+    herdr
     ripgrep
     fd
     jq

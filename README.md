@@ -44,6 +44,16 @@ From now on you can go into any git repository and run:
 
 ### Using the `aibox` Git remote across restarts
 
+Herdr starts at boot as `agent` after the workspace is mounted. After `aibox up`,
+attach from the project directory on the host using its existing SSH forward:
+
+```sh
+herdr --remote "ssh://agent@localhost:$(cat .aibox/ssh_port)"
+```
+
+Start your coding agent in a Herdr pane to control it from the host. Detaching
+leaves the pane running until the VM shuts down. No extra port is required.
+
 The VM generates a fresh SSH host key after each `aibox down` / `aibox up`.
 Unlike `aibox connect`, `git push aibox` and `git pull aibox` use your host's
 normal SSH settings, so Git may report that the host key has changed.
