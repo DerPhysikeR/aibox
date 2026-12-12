@@ -198,6 +198,9 @@
   environment.variables = let
     caBundle = "/etc/ssl/certs/ca-certificates.crt";
   in {
+    # SSH and tmux can hide truecolor support from Pi's terminal detection.
+    PI_TRUE_COLOR = "1";
+
     # Use the guest's CA bundle for clients that ship their own roots.
     NODE_EXTRA_CA_CERTS = caBundle; # Node.js (including Pi)
     REQUESTS_CA_BUNDLE = caBundle;  # Python Requests
