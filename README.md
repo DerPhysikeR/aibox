@@ -15,6 +15,7 @@ Required dependencies:
 
 optional dependencies:
 - rsync
+- Herdr CLI and jq for automatic Herdr machine registration
 
 1. Run `./install.sh`
 2. Generate a dedicated signing CA **on the host**, from this repository's root:
@@ -42,10 +43,20 @@ From now on you can go into any git repository and run:
  - `aibox repoinit` to set up the git remote inside the VM and a working copy for the agent
  - `aibox connect` to connect to the VM over SSH to work on your project
 
-### Using the `aibox` Git remote across restarts
+### Herdr
 
-Herdr starts at boot as `agent` after the workspace is mounted. After `aibox up`,
-attach from the project directory on the host using its existing SSH forward:
+Herdr starts at boot as `agent` after the workspace is mounted. With Herdr and
+`jq` on the host, `aibox up` waits for the guest service and adds the default
+session to your Herdr sidebar. The label is the Git root, e.g. `~/Code/app` or
+`~/Dropbox/Code/app` (an absolute path outside your home). Herdr 0.9.5 limits
+labels to 128 bytes. Registration requires noninteractive SSH access, including
+host key verification (see below). Failure only produces a warning; the VM stays up.
+
+`aibox up` reuses a saved machine matching the path label, SSH URL and default
+session. `aibox down` removes all such matches, including manually added ones,
+even if the VM is already stopped. Entries with other labels are left alone.
+
+You can also attach directly from the project directory using the existing SSH forward:
 
 ```sh
 herdr --remote "ssh://agent@localhost:$(cat .aibox/ssh_port)"
@@ -54,9 +65,11 @@ herdr --remote "ssh://agent@localhost:$(cat .aibox/ssh_port)"
 Start your coding agent in a Herdr pane to control it from the host. Detaching
 leaves the pane running until the VM shuts down. No extra port is required.
 
+### Using the `aibox` Git remote across restarts
+
 The VM generates a fresh SSH host key after each `aibox down` / `aibox up`.
-Unlike `aibox connect`, `git push aibox` and `git pull aibox` use your host's
-normal SSH settings, so Git may report that the host key has changed.
+Unlike `aibox connect`, Herdr, `git push aibox` and `git pull aibox` use your host's
+normal SSH settings, so they may report that the host key has changed.
 
 On a trusted workstation, you can skip host authentication for `agent@localhost`
 by adding this to `~/.ssh/config` before any `Host *` defaults:

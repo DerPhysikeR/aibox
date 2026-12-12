@@ -4,20 +4,38 @@ set -euo pipefail
 launcher=$(realpath "$(dirname "$0")/../aibox.sh")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export XDG_CONFIG_HOME=$tmp/config PATH=$tmp/bin:$PATH
+export HOME=$tmp XDG_CONFIG_HOME=$tmp/config PATH=$tmp/bin:$PATH
 config=$XDG_CONFIG_HOME/aibox
 mkdir -p "$tmp/bin" "$config/mitmproxy" "$config/workspace-image"
 printf test > "$config/mitmproxy/mitmproxy-ca.pem"
 touch "$config/workspace-image/nixos.qcow2"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/nix-store"
-printf '#!/bin/sh\nexec sleep 2\n' > "$tmp/bin/mitmdump"
+printf '#!/bin/sh\nexec sleep 10\n' > "$tmp/bin/mitmdump"
 printf '#!/bin/sh\ntest -f .aibox/mitmdump.pid\n' > "$tmp/bin/nc"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > args\n' > "$tmp/bin/qemu-system-x86_64"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > args\necho 99999999 > qemu.pid\n' > "$tmp/bin/qemu-system-x86_64"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/ssh"
+printf '[]\n' > "$tmp/machines"
+cat > "$tmp/bin/herdr" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$2" in
+    list) cat "$HOME/machines" ;;
+    add)
+        [[ $4 == --label && $6 == --remote-session && $7 == default ]] || exit 1
+        jq --arg target "$3" --arg label "$5" \
+            '. + [{id:"new",target:$target,label:$label,session:"default"}]' "$HOME/machines" > "$HOME/next"
+        mv "$HOME/next" "$HOME/machines" ;;
+    remove)
+        jq --arg id "$3" 'map(select(.id != $id))' "$HOME/machines" > "$HOME/next"
+        mv "$HOME/next" "$HOME/machines" ;;
+    *) exit 1 ;;
+esac
+SH
 chmod +x "$tmp/bin/"*
 
 cd "$tmp"
-git init -q workspace-test
-cd workspace-test
+git init -q 'Dropbox/Code/my project'
+cd 'Dropbox/Code/my project'
 "$launcher" init
 [[ -d .aibox/workspace && ! -e .aibox/aibox.qcow2 ]]
 echo original > .aibox/workspace/keep
@@ -29,7 +47,24 @@ printf '{}\n' > .aibox/credentials.json
 grep -Fxq "file=$config/workspace-image/nixos.qcow2,format=qcow2,if=virtio,snapshot=on" .aibox/args
 grep -Fxq 'type=1,product=aibox-workspace' .aibox/args
 grep -Fq "path=$PWD/.aibox/workspace," .aibox/args
-rm -rf .aibox/workspace .aibox/mitmdump.pid
+jq -e '.[0].label == "~/Dropbox/Code/my project"' "$tmp/machines" >/dev/null
+jq '.[0].id = "manual"' "$tmp/machines" > "$tmp/manual"
+"$launcher" down
+[[ $(<"$tmp/machines") == '[]' ]]
+"$launcher" down
+
+# Reuse a matching manual registration without duplicating it, then remove it.
+mv "$tmp/manual" "$tmp/machines"
+"$launcher" up
+jq -e 'map(.id) == ["manual"]' "$tmp/machines" >/dev/null
+"$launcher" down
+[[ $(<"$tmp/machines") == '[]' ]]
+
+# Herdr errors must not break the VM lifecycle.
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/herdr"
+"$launcher" up
+"$launcher" down
+rm -rf .aibox/workspace
 if "$launcher" up; then exit 1; fi # never silently use a disposable home
 
 if "$launcher" init; then exit 1; fi # don't recreate a missing home for an existing box

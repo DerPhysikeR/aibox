@@ -33,6 +33,35 @@ init() {
     echo $proxy_port > "$local_config/proxy_port"
 }
 
+herdr_machine() {
+    command -v herdr >/dev/null || return 0
+    local label=$project target="ssh://agent@localhost:$ssh_port" ids id
+    if [[ $project == "$HOME"/* ]]; then
+        label="~/${project#"$HOME"/}"
+    fi
+
+    # Herdr allows duplicate labels and removes machines only by profile ID.
+    ids=$(timeout 5 herdr machine list --json | jq -r --arg label "$label" --arg target "$target" \
+        '.[] | select(.label == $label and .target == $target and .session == "default") | .id') || return 1
+    if [[ -n $ids ]]; then
+        [[ $1 == down ]] || return 0
+        while read -r id; do
+            timeout 5 herdr machine remove "$id" || return 1
+        done <<<"$ids"
+        return 0
+    fi
+    [[ $1 == up ]] || return 0
+
+    # QEMU opens the forwarded port before sshd or the Herdr service is ready.
+    local deadline=$((SECONDS + 30))
+    until timeout 3 ssh -n -o BatchMode=yes -p "$ssh_port" agent@localhost \
+        'systemctl is-active --quiet herdr.service' 2>/dev/null; do
+        (( SECONDS < deadline )) || return 1
+        sleep 1
+    done
+    timeout 30 herdr machine add "$target" --label "$label" --remote-session default </dev/null
+}
+
 up() {
     local net_restrict="restrict=on,"
     if [[ "${1:-}" == "--no-restrict" ]]; then
@@ -101,6 +130,7 @@ up() {
 
 down() {
     echo "Stopping AI box..."
+    [[ -e $local_qemu_pid ]] || return 0
     local pid
     pid=$(<"$local_qemu_pid")
     if [[ -S $local_config/monitor.sock ]]; then
@@ -189,9 +219,11 @@ case "${1:-}" in
         ;;
     up)
         up "${2:-}"
+        herdr_machine up 9>&- || echo 'Warning: VM started, but Herdr registration failed. Check jq, SSH access and the Herdr server.' >&2
         ;;
     down)
         down
+        herdr_machine down || echo 'Warning: could not clean up Herdr registration.' >&2
         ;;
     connect)
         connect
