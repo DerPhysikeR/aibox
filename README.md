@@ -47,8 +47,9 @@ From now on you can go into any git repository and run:
 
 Herdr starts at boot as `agent` after the workspace is mounted. With Herdr and
 `jq` on the host, `aibox up` waits for the guest service and adds the default
-session to your Herdr sidebar. The label is the Git root, e.g. `~/Code/app` or
-`~/Dropbox/Code/app` (an absolute path outside your home). Herdr 0.9.5 limits
+session to your Herdr sidebar. Labels show the project name first, followed by
+the parent directory, e.g. `app (~/Code)` or `app (~/Seafile/Dropbox/Code)`.
+Paths outside your home stay absolute. Herdr 0.9.5 limits
 labels to 128 bytes. Registration requires noninteractive SSH access, including
 host key verification (see below). Failure only produces a warning; the VM stays up.
 

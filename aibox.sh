@@ -35,10 +35,12 @@ init() {
 
 herdr_machine() {
     command -v herdr >/dev/null || return 0
-    local label=$project target="ssh://agent@localhost:$ssh_port" ids id
-    if [[ $project == "$HOME"/* ]]; then
-        label="~/${project#"$HOME"/}"
+    local parent label target="ssh://agent@localhost:$ssh_port" ids id
+    parent=$(dirname "$project")
+    if [[ $parent == "$HOME" || $parent == "$HOME"/* ]]; then
+        parent="~${parent#"$HOME"}"
     fi
+    label="$name ($parent)"
 
     # Herdr allows duplicate labels and removes machines only by profile ID.
     ids=$(timeout 5 herdr machine list --json | jq -r --arg label "$label" --arg target "$target" \
