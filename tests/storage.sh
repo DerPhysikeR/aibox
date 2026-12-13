@@ -34,8 +34,8 @@ SH
 chmod +x "$tmp/bin/"*
 
 cd "$tmp"
-git init -q 'Dropbox/Code/my project'
-cd 'Dropbox/Code/my project'
+git init -q 'projects/examples/my project'
+cd 'projects/examples/my project'
 "$launcher" init
 [[ -d .aibox/workspace && ! -e .aibox/aibox.qcow2 ]]
 echo original > .aibox/workspace/keep
@@ -47,7 +47,7 @@ printf '{}\n' > .aibox/credentials.json
 grep -Fxq "file=$config/workspace-image/nixos.qcow2,format=qcow2,if=virtio,snapshot=on" .aibox/args
 grep -Fxq 'type=1,product=aibox-workspace' .aibox/args
 grep -Fq "path=$PWD/.aibox/workspace," .aibox/args
-jq -e '.[0].label == "my project (~/Dropbox/Code)"' "$tmp/machines" >/dev/null
+jq -e '.[0].label == "my project (~/projects/examples)"' "$tmp/machines" >/dev/null
 jq '.[0].id = "manual"' "$tmp/machines" > "$tmp/manual"
 "$launcher" down
 [[ $(<"$tmp/machines") == '[]' ]]
