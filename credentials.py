@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 from mitmproxy import http
 
@@ -15,8 +16,70 @@ DOMAIN = re.compile(rf"{LABEL}(?:\.{LABEL})*")
 PLACEHOLDER = 'AIBOX_AUTH_TOKEN'
 
 
+# Never inject credentials into routing, proxy or message framing fields.
+RESERVED = {
+    'host', 'connection', 'keep-alive', 'content-length', 'transfer-encoding',
+    'te', 'trailer', 'upgrade', 'expect', 'forwarded', 'via', 'http2-settings',
+    'x-real-ip', 'x-original-url', 'x-rewrite-url',
+}
+
+
+class Rule(NamedTuple):
+    command: list[str]
+    headers: dict[str, set[str]]
+    basic_auth: bool
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+def normalize(name, value):
+    # HTTP auth schemes are case-insensitive, credentials are not.
+    scheme, space, rest = value.partition(' ')
+    if name == 'authorization' and space and re.fullmatch(r'[A-Za-z0-9.-]+', scheme):
+        return scheme.lower() + space + rest
+    return value
+
+
+def parse_rule(entry):
+    if not isinstance(entry, dict) or entry.keys() - {'command', 'headers', 'basic_auth'}:
+        raise ValueError
+    argv = entry.get('command')
+    if not isinstance(argv, list) or not argv or not all(
+        isinstance(arg, str) and arg and '\0' not in arg for arg in argv
+    ):
+        raise ValueError
+    basic = entry.get('basic_auth', False)
+    headers = entry.get('headers', {})
+    if not isinstance(basic, bool) or not isinstance(headers, dict) or not (basic or headers):
+        raise ValueError
+    parsed = {}
+    for key, templates in headers.items():
+        name = key.lower()
+        if (not re.fullmatch(r'[A-Za-z0-9-]+', key) or name in RESERVED or name in parsed
+                or name.startswith(('proxy-', 'x-forwarded-'))
+                or not isinstance(templates, list) or not templates):
+            raise ValueError
+        parsed[name] = set()
+        for template in templates:
+            if (not isinstance(template, str) or not re.fullmatch(r'[ -~]+', template)
+                    or template.strip() != template or template.count(PLACEHOLDER) != 1):
+                raise ValueError
+            value = normalize(name, template)
+            if value in parsed[name] or (name == 'authorization' and value.startswith('basic ')):
+                raise ValueError
+            parsed[name].add(value)
+    if basic:
+        parsed.setdefault('authorization', set())
+    return Rule(argv, parsed, basic)
+
+
 def load_rules(path):
-    rules = json.loads(path.read_text(encoding='utf-8'))
+    rules = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
     if not isinstance(rules, dict):
         raise ValueError
     parsed = {}
@@ -29,22 +92,7 @@ def load_rules(path):
         endpoint = (domain, int(port) if sep else 443)
         if endpoint in parsed:  # Bare hostname and explicit :443 are the same endpoint.
             raise ValueError
-        if isinstance(entry, dict):
-            if 'command' not in entry or entry.keys() - {'command', 'git_username'}:
-                raise ValueError
-            argv = entry['command']
-            if 'git_username' in entry:
-                username = entry['git_username']
-                # Accept legacy configs; Basic now uses the client-supplied username.
-                if not isinstance(username, str) or not re.fullmatch(r'[!-9;-~]+', username):
-                    raise ValueError
-        else:
-            argv = entry
-        if not isinstance(argv, list) or not argv or not all(
-            isinstance(arg, str) and arg and '\0' not in arg for arg in argv
-        ):
-            raise ValueError
-        parsed[endpoint] = argv
+        parsed[endpoint] = parse_rule(entry)
     return parsed
 
 
@@ -53,7 +101,8 @@ def load(loader):
     try:
         rules = load_rules(Path(os.environ['AIBOX_CREDENTIALS']))
     except (OSError, ValueError):
-        raise SystemExit('Invalid or unreadable aibox credentials config') from None
+        raise SystemExit('Invalid or unreadable aibox credentials config. Each endpoint needs '
+                         'a command and explicit headers or basic_auth; see README.md.') from None
 
 
 # Each box runs a dedicated mitmdump process; stopping it drops this cache.
@@ -62,7 +111,7 @@ token_cache = {}
 
 def token_for(endpoint):
     if endpoint not in token_cache:
-        result = subprocess.run(rules[endpoint], stdin=subprocess.DEVNULL,
+        result = subprocess.run(rules[endpoint].command, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 cwd=Path.home(), timeout=10, check=True)
         token = result.stdout.removesuffix(b'\n').removesuffix(b'\r')
@@ -72,12 +121,8 @@ def token_for(endpoint):
     return token_cache[endpoint]
 
 
-def replace_authorization(value, endpoint):
-    if value == 'PVEAPIToken=' + PLACEHOLDER:
-        return 'PVEAPIToken=' + token_for(endpoint)
+def replace_basic(value, endpoint):
     scheme, _, credential = value.partition(' ')
-    if scheme.lower() in ('bearer', 'token') and credential == PLACEHOLDER:
-        return f'{scheme} {token_for(endpoint)}'
     if scheme.lower() == 'basic':
         try:
             decoded = base64.b64decode(credential, validate=True)
@@ -112,12 +157,17 @@ def requestheaders(flow):
         return
 
     try:
-        auth = req.headers.get_all('authorization')
-        if len(auth) == 1:
-            replacement = replace_authorization(auth[0], endpoint)
-            if replacement is not None:
-                req.headers['authorization'] = replacement
-        if req.headers.get_all('private-token') == [PLACEHOLDER]:
-            req.headers['private-token'] = token_for(endpoint)
+        rule = rules[endpoint]
+        for name, templates in rule.headers.items():
+            values = req.headers.get_all(name)
+            if len(values) != 1:
+                continue
+            value = values[0]
+            if normalize(name, value) in templates:
+                req.headers[name] = value.replace(PLACEHOLDER, token_for(endpoint))
+            elif name == 'authorization' and rule.basic_auth:
+                replacement = replace_basic(value, endpoint)
+                if replacement is not None:
+                    req.headers[name] = replacement
     except (OSError, ValueError, subprocess.SubprocessError):
         flow.response = http.Response.make(502, b'Credential lookup failed')

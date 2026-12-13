@@ -1,6 +1,7 @@
 """Exercise the addon hooks without a VM, mitmdump, or a real secret."""
 import base64
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -22,14 +23,26 @@ class Injection(unittest.TestCase):
     def setUp(self):
         domain = 'api.example.com'
         addon.token_cache.clear()
-        addon.rules = addon.load_rules(Mock(read_text=Mock(return_value='{"api.example.com":["printf","test-token"]}')))
+        addon.rules = addon.load_rules(Mock(read_text=Mock(return_value='''{
+            "api.example.com": {
+                "command": ["printf", "test-token"], "basic_auth": true,
+                "headers": {
+                    "Authorization": ["Bearer AIBOX_AUTH_TOKEN", "token AIBOX_AUTH_TOKEN"],
+                    "PRIVATE-TOKEN": ["AIBOX_AUTH_TOKEN"],
+                    "X-Api-Key": ["key=AIBOX_AUTH_TOKEN;scope=read"]
+                }
+            }
+        }''')))
         self.req = NS(method='GET', path='/', scheme='https', host=domain, port=443, headers=Headers(host=domain), authority='')
         self.flow = NS(request=self.req, server_conn=NS(address=(domain, 443), tls=True, sni=domain),
                        client_conn=NS(tls=True, sni=domain), response=None)
 
     def proxmox_request(self):
         addon.rules = addon.load_rules(Mock(read_text=Mock(return_value='''{
-            "api.example.com:8006": ["printf", "reader@pve!audit=fictional-secret"]
+            "api.example.com:8006": {
+                "command": ["printf", "reader@pve!audit=fictional-secret"],
+                "headers": {"Authorization": ["PVEAPIToken=AIBOX_AUTH_TOKEN"]}
+            }
         }''')))
         self.req.path = '/api2/json/nodes'
         self.req.port = 8006
@@ -76,10 +89,29 @@ class Injection(unittest.TestCase):
             return 'Basic ' + base64.b64encode(('my-user:' + password).encode()).decode()
 
         for header, template in [('authorization', 'Bearer {}'.format), ('authorization', 'token {}'.format),
-                                 ('authorization', basic), ('private-token', str)]:
+                                 ('authorization', 'bEaReR {}'.format), ('authorization', basic),
+                                 ('private-token', str), ('x-api-key', 'key={};scope=read'.format)]:
             self.req.headers[header] = template(addon.PLACEHOLDER)
             addon.requestheaders(self.flow)
             self.assertEqual(self.req.headers[header], template('test-token'))
+
+    def test_no_implicit_formats(self):
+        self.proxmox_request()
+        self.req.headers['private-token'] = addon.PLACEHOLDER
+        with patch.object(addon, 'token_for') as lookup:
+            for auth in ('Basic ' + base64.b64encode(b'user:AIBOX_AUTH_TOKEN').decode(),
+                         'Bearer AIBOX_AUTH_TOKEN', 'PVEAPIToken=AIBOX_AUTH_TOKEN-extra'):
+                self.req.headers['authorization'] = auth
+                addon.requestheaders(self.flow)
+            lookup.assert_not_called()
+
+    def test_duplicate_headers(self):
+        self.req.headers['private-token'] = addon.PLACEHOLDER
+        original = self.req.headers.get_all
+        with patch.object(self.req.headers, 'get_all', side_effect=lambda name: original(name) * 2), \
+                patch.object(addon, 'token_for') as lookup:
+            addon.requestheaders(self.flow)
+            lookup.assert_not_called()
 
     def test_only_exact_credentials(self):
         self.req.path = '/repo/info/refs?service=git-upload-pack'
@@ -98,9 +130,9 @@ class Injection(unittest.TestCase):
 
     def test_cache_per_endpoint(self):
         addon.rules = addon.load_rules(Mock(read_text=Mock(return_value='''{
-            "api.example.com": ["printf", "default"],
-            "api.example.com:8006": ["printf", "custom"],
-            "other.example.com:443": ["printf", "other"]
+            "api.example.com": {"command": ["printf", "default"], "basic_auth": true},
+            "api.example.com:8006": {"command": ["printf", "custom"], "basic_auth": true},
+            "other.example.com:443": {"command": ["printf", "other"], "basic_auth": true}
         }''')))
         with patch.object(addon.subprocess, 'run', wraps=addon.subprocess.run) as run:
             for _ in range(2):
@@ -130,20 +162,38 @@ class Injection(unittest.TestCase):
     def test_fail_closed(self):
         self.req.headers['private-token'] = addon.PLACEHOLDER
         for argv in [['false'], ['printf', 'first\nsecond']]:
-            addon.rules[(self.req.host, self.req.port)] = argv
+            endpoint = (self.req.host, self.req.port)
+            addon.rules[endpoint] = addon.rules[endpoint]._replace(command=argv)
             addon.requestheaders(self.flow)
             self.assertEqual(self.flow.response, 502)
             self.assertNotIn('authorization', self.req.headers)
             self.assertNotIn((self.req.host, self.req.port), addon.token_cache)
 
     def test_invalid_config(self):
-        for content in ['[]', '{"*.example.com":["cmd"]}', '{"example.com":"cmd"}',
-                        '{"example.com":["cmd"],"example.com:443":["other"]}',
-                        '{"example.com:":["cmd"]}', '{"example.com:0":["cmd"]}',
-                        '{"example.com:65536":["cmd"]}', '{"example.com:8006/path":["cmd"]}',
-                        '{"example.com":{"command":["cmd"],"git_username":"user:name"}}']:
-            with self.assertRaises(ValueError):
-                addon.load_rules(Mock(read_text=Mock(return_value=content)))
+        valid = {'command': ['cmd'], 'basic_auth': True}
+        configs = [[], {'example.com': valid, 'example.com:443': valid}]
+        configs.extend({key: valid} for key in ['*.example.com', 'example.com:', 'example.com:0',
+                                                'example.com:65536', 'example.com:8006/path'])
+        configs.extend({'example.com': entry} for entry in [
+            ['cmd'], {'command': ['cmd']}, dict(valid, git_username='user'),
+            dict(valid, basic_auth=1), dict(valid, command=[]), dict(valid, headers=[]),
+        ])
+        for config in configs:
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                addon.load_rules(Mock(read_text=Mock(return_value=json.dumps(config))))
+        with self.assertRaises(ValueError):
+            addon.load_rules(Mock(read_text=Mock(return_value='{"a":{"command":["x"],"basic_auth":true,"basic_auth":true}}')))
+
+    def test_invalid_templates(self):
+        token = addon.PLACEHOLDER
+        invalid = [{key: [token]} for key in ['Host', 'Connection', 'Proxy-Authorization', 'Content-Length',
+                                               'Transfer-Encoding', 'X-Forwarded-Host', 'bad name', ':authority']]
+        invalid.extend({'X-Key': values} for values in [token, [], [None], [token, token], ['missing'],
+                                                        [token * 2], [token + '\r\nX: bad']])
+        invalid.extend([{'X-Key': [token], 'x-key': [token]}, {'Authorization': ['Basic ' + token]}])
+        for headers in invalid:
+            with self.subTest(headers=headers), self.assertRaises(ValueError):
+                addon.parse_rule({'command': ['cmd'], 'headers': headers})
 
 
 if __name__ == '__main__':
