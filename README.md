@@ -98,12 +98,15 @@ system roots or pin certificates may not work.
 ### Optional per-project HTTPS tokens
 
 After `aibox init`, create `.aibox/credentials.json` in your project root. Map each
-exact destination hostname to a host-side command that prints its token:
+exact HTTPS destination to a host-side command that prints its token. A hostname
+alone means port 443 only. Use `hostname:port` for any other port. Rules and
+cached tokens are separate for each hostname and port:
 
 ```json
 {
   "api.github.com": ["gopass", "show", "-o", "development/github/token"],
-  "gitlab.example.com": ["gopass", "show", "-o", "development/gitlab/token"]
+  "gitlab.example.com": ["gopass", "show", "-o", "development/gitlab/token"],
+  "pve.example.com:8006": ["gopass", "show", "-o", "development/proxmox/reader"]
 }
 ```
 
@@ -113,6 +116,18 @@ Restart the box to load changes. Inside the VM, use the public placeholder
 ```sh
 curl -H 'Authorization: Bearer AIBOX_AUTH_TOKEN' https://api.github.com/user
 GITLAB_TOKEN=AIBOX_AUTH_TOKEN glab api --hostname gitlab.example.com user
+```
+
+For Proxmox, the host command must print the **full token value**, for example
+`reader@pve!audit=fictional-secret`, without the `PVEAPIToken=` prefix. Keep the
+value on the host. Use a read-only token with permission to list nodes and a
+server certificate trusted by the host proxy. To verify authentication from the
+VM, run this read-only request and check for HTTP 200 and the expected nodes:
+
+```sh
+curl --fail --show-error --silent --write-out '\nHTTP %{http_code}\n' \
+  -H 'Authorization: PVEAPIToken=AIBOX_AUTH_TOKEN' \
+  https://pve.example.com:8006/api2/json/nodes
 ```
 
 For Git over HTTPS, supply the usual username (`oauth2` for GitLab OAuth) and
@@ -131,9 +146,9 @@ interactive credentials, it can fail before sending any Basic header. The
 legacy `git_username` proxy setting is still accepted, but the client now
 supplies the username.
 
-The proxy selects the secret by verified HTTPS destination (port 443), not by
-placeholder. Configure Git and API hosts separately if they differ. Only an exact
-Bearer or token credential in `Authorization`, the password in Basic auth, or a
+The proxy selects the secret by verified HTTPS destination, not by placeholder.
+Configure Git and API endpoints separately if they differ. Only an exact
+Bearer, token or PVEAPIToken credential in `Authorization`, the password in Basic auth, or a
 `PRIVATE-TOKEN` header value is replaced. URLs, bodies and unrelated headers
 are never searched. The agent can use the configured credentials on those hosts,
 so keep the host tokens narrowly scoped.
