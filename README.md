@@ -98,19 +98,46 @@ system roots or pin certificates may not work.
 ### Optional per-project HTTPS tokens
 
 After `aibox init`, create `.aibox/credentials.json` in your project root. Map each
-exact HTTPS destination to a host-side command that prints its token. A hostname
+exact HTTPS destination to a host-side command and the authentication formats
+that may use its output. A hostname
 alone means port 443 only. Use `hostname:port` for any other port. Rules and
 cached tokens are separate for each hostname and port:
 
 ```json
 {
-  "api.github.com": ["gopass", "show", "-o", "development/github/token"],
-  "gitlab.example.com": ["gopass", "show", "-o", "development/gitlab/token"],
-  "pve.example.com:8006": ["gopass", "show", "-o", "development/proxmox/reader"]
+  "api.github.com": {
+    "command": ["gopass", "show", "-o", "development/github/token"],
+    "headers": {"Authorization": ["Bearer AIBOX_AUTH_TOKEN", "token AIBOX_AUTH_TOKEN"]}
+  },
+  "gitlab.example.com": {
+    "command": ["gopass", "show", "-o", "development/gitlab/token"],
+    "headers": {
+      "Authorization": ["Bearer AIBOX_AUTH_TOKEN"],
+      "PRIVATE-TOKEN": ["AIBOX_AUTH_TOKEN"]
+    },
+    "basic_auth": true
+  },
+  "pve.example.com:8006": {
+    "command": ["gopass", "show", "-o", "development/proxmox/reader"],
+    "headers": {"Authorization": ["PVEAPIToken=AIBOX_AUTH_TOKEN"]}
+  }
 }
 ```
 
-Restart the box to load changes. Inside the VM, use the public placeholder
+**Migration:** Bare command arrays and `git_username` are no longer accepted.
+Move each array into `command`, remove `git_username`, and enable `headers`,
+`basic_auth`, or both. No authentication formats are enabled implicitly.
+Restart the box to reload rules and clear cached credentials.
+
+Each header maps to a nonempty list of complete values containing exactly one
+`AIBOX_AUTH_TOKEN`. For example, `"X-API-Key": ["AIBOX_AUTH_TOKEN"]` enables
+an API key header. Use printable ASCII without surrounding whitespace. Header
+names and HTTP authorization schemes are case-insensitive; the rest of the
+value must match exactly. Duplicate request fields are skipped. Use only
+credential headers, never routing, proxy or framing fields. `basic_auth: true`
+separately enables replacement of an exact placeholder password in HTTP Basic.
+
+Inside the VM, use the public placeholder
 `AIBOX_AUTH_TOKEN` for any configured host. For example:
 
 ```sh
@@ -143,14 +170,11 @@ git config --global credential.https://gitlab.example.com.helper \
 Then use a plain HTTPS remote URL, with no username or password embedded. Git
 asks its credential helpers when the server challenges it; without a helper or
 interactive credentials, it can fail before sending any Basic header. The
-legacy `git_username` proxy setting is still accepted, but the client now
-supplies the username.
+client supplies the username.
 
 The proxy selects the secret by verified HTTPS destination, not by placeholder.
-Configure Git and API endpoints separately if they differ. Only an exact
-Bearer, token or PVEAPIToken credential in `Authorization`, the password in Basic auth, or a
-`PRIVATE-TOKEN` header value is replaced. URLs, bodies and unrelated headers
-are never searched. The agent can use the configured credentials on those hosts,
+Configure Git and API endpoints separately if they differ. URLs, bodies and
+unconfigured headers are never searched. The agent can use the configured credentials on those hosts,
 so keep the host tokens narrowly scoped.
 
 ### Storage and updates
