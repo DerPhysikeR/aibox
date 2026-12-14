@@ -133,6 +133,8 @@
     ripgrep
     fd
     jq
+    shellcheck
+    dnsutils
     ranger
     htop
     fzf
@@ -164,6 +166,7 @@
     which
     gcc
     gnumake
+    python3
     nodejs
   ];
 
