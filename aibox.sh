@@ -204,8 +204,35 @@ repoinit() {
         "cd ~ && git clone ~/.remotes/${name}.git $name"
 }
 
+vm_ssh() {
+    local -a options=()
+    while (( $# )) && [[ $1 != -- ]]; do
+        options+=("$1")
+        shift
+    done
+    if (( $# )); then shift; fi
+    exec ssh $ssh_opts "${options[@]}" agent@localhost "$@"
+}
+
+forward() {
+    local port
+    local -a options=(-N -o ExitOnForwardFailure=yes)
+    if (( $# == 0 )); then
+        echo 'Usage: aibox forward PORT [PORT ...]' >&2
+        return 1
+    fi
+    for port in "$@"; do
+        if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+            echo "Invalid port: $port (expected 1-65535)" >&2
+            return 1
+        fi
+        options+=(-L "127.0.0.1:$port:127.0.0.1:$port")
+    done
+    vm_ssh "${options[@]}"
+}
+
 usage() {
-    echo "Usage: aibox {init|up [--no-restrict]|down|connect|repoinit}"
+    echo "Usage: aibox {init|up [--no-restrict]|down|connect|repoinit|ssh [OPTIONS] [-- COMMAND ...]|forward PORT [PORT ...]}"
 }
 
 case "${1:-}" in
@@ -226,6 +253,14 @@ case "${1:-}" in
     down)
         down
         herdr_machine down || echo 'Warning: could not clean up Herdr registration.' >&2
+        ;;
+    ssh)
+        shift
+        vm_ssh "$@"
+        ;;
+    forward)
+        shift
+        forward "$@"
         ;;
     connect)
         connect

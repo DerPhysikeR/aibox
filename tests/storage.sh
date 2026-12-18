@@ -13,7 +13,7 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/nix-store"
 printf '#!/bin/sh\nexec sleep 10\n' > "$tmp/bin/mitmdump"
 printf '#!/bin/sh\ntest -f .aibox/mitmdump.pid\n' > "$tmp/bin/nc"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > args\necho 99999999 > qemu.pid\n' > "$tmp/bin/qemu-system-x86_64"
-printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/ssh"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "$HOME/ssh-args"\n' > "$tmp/bin/ssh"
 printf '[]\n' > "$tmp/machines"
 cat > "$tmp/bin/herdr" <<'SH'
 #!/usr/bin/env bash
@@ -38,6 +38,29 @@ git init -q 'projects/examples/my project'
 cd 'projects/examples/my project'
 "$launcher" init
 [[ -d .aibox/workspace && ! -e .aibox/aibox.qcow2 ]]
+"$launcher" ssh
+[[ $(head -2 "$tmp/ssh-args") == $'-p\n'"$(<.aibox/ssh_port)" ]]
+[[ $(tail -1 "$tmp/ssh-args") == agent@localhost ]]
+"$launcher" ssh -t -- echo 'two words'
+[[ $(tail -4 "$tmp/ssh-args") == $'-t\nagent@localhost\necho\ntwo words' ]]
+"$launcher" forward 5173 8080
+diff -u - <(tail -8 "$tmp/ssh-args") <<'ARGS'
+-N
+-o
+ExitOnForwardFailure=yes
+-L
+127.0.0.1:5173:127.0.0.1:5173
+-L
+127.0.0.1:8080:127.0.0.1:8080
+agent@localhost
+ARGS
+rm "$tmp/ssh-args"
+if "$launcher" forward 2>/dev/null; then exit 1; fi
+for invalid in 0 65536 -1 abc 80:90; do
+    if "$launcher" forward 8000 "$invalid" 2>/dev/null; then exit 1; fi
+done
+[[ ! -e $tmp/ssh-args ]]
+
 echo original > .aibox/workspace/keep
 ports=$(cksum .aibox/*_port)
 "$launcher" init

@@ -42,6 +42,23 @@ From now on you can go into any git repository and run:
  - `aibox down` to gracefully stop the VM and its proxy
  - `aibox repoinit` to set up the git remote inside the VM and a working copy for the agent
  - `aibox connect` to connect to the VM over SSH to work on your project
+ - `aibox ssh [OPTIONS] [-- COMMAND ...]` to open a plain SSH session without syncing configuration
+ - `aibox forward PORT [PORT ...]` to access VM services from the host
+
+### Accessing VM services
+
+If a web server is listening on `127.0.0.1:8000` inside the VM, run
+`aibox forward 8000` on the host and open http://127.0.0.1:8000 in your browser.
+The tunnel listens only on host loopback. Keep it running and press Ctrl+C to
+stop it. To forward several ports at once, use `aibox forward 5173 8080`.
+
+For more control, `aibox ssh` accepts SSH options before `--` and a remote
+command after it. The launcher supplies the VM address and project SSH port.
+
+```sh
+aibox ssh -- uptime
+aibox ssh -N -L 127.0.0.1:9000:127.0.0.1:8000
+```
 
 ### Herdr
 
