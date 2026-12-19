@@ -15,7 +15,7 @@ Required dependencies:
 
 optional dependencies:
 - rsync
-- Herdr CLI and jq for automatic Herdr machine registration
+- Herdr CLI and jq for the optional Herdr example hooks
 
 1. Run `./install.sh`
 2. Generate a dedicated signing CA **on the host**, from this repository's root:
@@ -33,27 +33,35 @@ optional dependencies:
    cd flake
    ./build.sh
    ```
-4. Optional: install a [post-up hook](#post-up-hook) to customize guests at boot.
+4. Optional: install [lifecycle hooks](#lifecycle-hooks) to customize startup and shutdown.
 
 From now on you can go into any git repository and run:
  - `aibox init` to create a private `.aibox/workspace` and assign project ports (existing boxes keep their storage and ports)
  - `aibox up` to start the VM
  - `aibox up --no-restrict` to start the VM with full network access (useful to work around tools that cannot fetch through a proxy)
- - `aibox down` to gracefully stop the VM and its proxy
+ - `aibox down [--skip-pre-down]` to gracefully stop the VM and its proxy
  - `aibox repoinit` to set up the git remote inside the VM and a working copy for the agent
- - `aibox connect` to connect to the VM over SSH to work on your project
  - `aibox ssh [OPTIONS] [-- COMMAND ...]` to open a plain SSH session or run a command
  - `aibox forward PORT [PORT ...]` to access VM services from the host
 
-### Post-up hook
+### Lifecycle hooks
 
-`aibox connect` now only connects. To customize guests, install a trusted host
-script as `${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/post-up`. If it is
-executable, `aibox up` waits for SSH and runs it once per boot, before optional
-Herdr registration. Reconnecting does not rerun it. No hook is required.
+**Migration:** use `aibox ssh` instead of the removed `aibox connect` command.
+Dotfile setup and Herdr registration are now opt-in examples, not launcher behavior.
 
-The script runs **on the host** in the aibox configuration directory, not in
-the project. It receives:
+Install trusted executable scripts in `${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/`.
+Missing or non-executable hooks are skipped. All run **on the host** in the
+aibox configuration directory (the parent of `hooks/`), not in the project.
+
+| Script | When it runs | If it fails |
+| --- | --- | --- |
+| `post-up` | Once per boot after SSH is ready, not on reconnect | `up` fails, leaving the VM running for inspection with `aibox ssh`. The same applies if SSH times out after about 30 seconds. |
+| `pre-down` | Before requesting shutdown of a running VM | Shutdown is aborted. Fix the hook and retry, or use `aibox down --skip-pre-down` to bypass only this step. |
+| `post-down` | After shutdown and proxy cleanup, including repeated `down` calls when already stopped | `down` fails but the VM stays stopped. Retry cleanup with `aibox down`. |
+
+Make cleanup repeatable. For example, a `pre-down` script can run a guest command
+with `ssh -o BatchMode=yes -p "$AIBOX_SSH_PORT" "$AIBOX_SSH_HOST" ...` using
+your host's [SSH settings](#using-the-aibox-git-remote-across-restarts). Each hook receives:
 
 - `AIBOX_PROJECT`: absolute path to the host repository root
 - `AIBOX_SSH_HOST`: `agent@localhost`
@@ -70,16 +78,12 @@ The example mirrors dotfiles with `rsync --delete` (including tmux symlink
 targets), runs TPM if installed and fills missing guest Git identity fields
 from the host's global Git config. It does not enable plaintext Git credential
 storage or change other Git preferences. Existing guest settings persist.
-The last line shows how to copy a guest-specific `.zshrc` for interactive Zsh
+A commented line shows how to copy a guest-specific `.zshrc` for interactive Zsh
 sessions. Exporting variables in the host hook alone won't set them in the VM.
 
 The same hook runs for **every project**. Keep it outside checkouts and guest
 workspaces. Only share data with intended boxes: the guest can read and copy
 anything you send, and its home directory persists across boots.
-
-If SSH isn't ready within about 30 seconds or the hook exits unsuccessfully,
-`aibox up` fails before Herdr registration but leaves the VM running. Inspect
-with `aibox ssh`, fix the problem, then run `aibox down` and `aibox up`.
 
 ### Accessing VM services
 
@@ -98,16 +102,28 @@ aibox ssh -N -L 127.0.0.1:9000:127.0.0.1:8000
 
 ### Herdr
 
-Herdr starts at boot as `agent` after the workspace is mounted. With Herdr and
-`jq` on the host, `aibox up` waits for the guest service and adds the default
+Herdr starts at boot as `agent` after the workspace is mounted. For automatic
+registration, install Herdr and `jq` on the host. Review the examples before
+installing them together (this replaces existing hooks and enables dotfile sync):
+
+```sh
+hooks="${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks"
+install -d "$hooks"
+install -m700 examples/post-up examples/post-down examples/herdr-machine "$hooks/"
+```
+
+For Herdr alone, install only `herdr-machine` and call `./hooks/herdr-machine up`
+from your `post-up` script and `./hooks/herdr-machine down` from `post-down`.
+
+The example `post-up` waits for the guest service and adds the default
 session to your Herdr sidebar. Labels show the project name first, followed by
 the parent directory, e.g. `app (~/projects)`.
 Paths outside your home stay absolute. Herdr 0.9.5 limits
 labels to 128 bytes. Registration requires noninteractive SSH access, including
 host key verification (see below). Failure only produces a warning; the VM stays up.
 
-`aibox up` reuses a saved machine matching the path label, SSH URL and default
-session. `aibox down` removes all such matches, including manually added ones,
+The helper reuses a saved machine matching the path label, SSH URL and default
+session. The example `post-down` removes all such matches, including manually added ones,
 even if the VM is already stopped. Entries with other labels are left alone.
 
 You can also attach directly from the project directory using the existing SSH forward:
@@ -122,7 +138,7 @@ leaves the pane running until the VM shuts down. No extra port is required.
 ### Using the `aibox` Git remote across restarts
 
 The VM generates a fresh SSH host key after each `aibox down` / `aibox up`.
-Unlike `aibox connect`, Herdr, `git push aibox` and `git pull aibox` use your host's
+Unlike `aibox ssh`, Herdr, `git push aibox` and `git pull aibox` use your host's
 normal SSH settings, so they may report that the host key has changed.
 
 On a trusted workstation, you can skip host authentication for `agent@localhost`

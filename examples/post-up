@@ -29,3 +29,7 @@ done
 
 # Optional: install a guest-specific interactive shell configuration.
 # ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" 'cat > ~/.zshrc' < "$config/aibox/zshrc"
+
+if [[ -x ./hooks/herdr-machine ]]; then
+    ./hooks/herdr-machine up || echo 'Warning: Herdr registration failed. Check jq, SSH access and the Herdr server.' >&2
+fi
