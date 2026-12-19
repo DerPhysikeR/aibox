@@ -152,40 +152,28 @@ down() {
     rm -f "$proxy_pidfile" "$local_qemu_pid" "$local_config/running-image"
 }
 
+post_up() {
+    local hook=$global_config/hooks/post-up
+    # up leaves us in the project's .aibox directory. Never resolve a hook there.
+    [[ $hook == /* && -f $hook && -x $hook ]] || return 0
+
+    local deadline=$((SECONDS + 30))
+    until timeout 3 ssh -n -o BatchMode=yes $ssh_opts agent@localhost true 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo 'Timed out waiting for SSH before post-up. VM still running; check aibox ssh, then run aibox down and retry.' >&2
+            return 1
+        fi
+        sleep 1
+    done
+
+    if ! (cd "$global_config" && AIBOX_PROJECT="$project" AIBOX_SSH_HOST=agent@localhost \
+        AIBOX_SSH_PORT="$ssh_port" "$hook"); then
+        echo 'Post-up hook failed. VM still running; inspect with aibox ssh, then run aibox down and retry.' >&2
+        return 1
+    fi
+}
+
 connect() {
-   rsync -avL \
-       --delete \
-       --mkpath \
-       -e "ssh $ssh_opts" \
-       "$HOME/.config/tmux/" \
-       "agent@localhost:.config/tmux/"
-   ssh $ssh_opts agent@localhost \
-       "./.config/tmux/plugins/tpm/bin/install_plugins"
-   rsync -av \
-       --delete \
-       --mkpath \
-       -e "ssh $ssh_opts" \
-       "$HOME/.config/nvim/" \
-       "agent@localhost:.config/nvim/"
-
-    git_name=$(git config --get user.name)
-    git_email=$(git config --get user.email)
-    
-    printf -v quoted_name '%q' "$git_name"
-    printf -v quoted_email '%q' "$git_email"
-    
-    ssh $ssh_opts agent@localhost "
-        git config --global --get user.name >/dev/null 2>&1 ||
-            git config --global user.name $quoted_name
-    
-        git config --global --get user.email >/dev/null 2>&1 ||
-            git config --global user.email $quoted_email
-
-        git config --global credential.helper store
-        git config --global credential.useHttpPath true
-        git config --global core.commentChar '*'
-    "
-
     if [[ -n "${TMUX:-}" ]]; then
         ssh $ssh_opts agent@localhost
     else
@@ -248,6 +236,7 @@ case "${1:-}" in
         ;;
     up)
         up "${2:-}"
+        post_up 9>&-
         herdr_machine up 9>&- || echo 'Warning: VM started, but Herdr registration failed. Check jq, SSH access and the Herdr server.' >&2
         ;;
     down)

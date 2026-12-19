@@ -33,7 +33,7 @@ optional dependencies:
    cd flake
    ./build.sh
    ```
-4. Adapt `connect` in `aibox.sh` to your needs. It syncs both tmux and Neovim configurations.
+4. Optional: install a [post-up hook](#post-up-hook) to customize guests at boot.
 
 From now on you can go into any git repository and run:
  - `aibox init` to create a private `.aibox/workspace` and assign project ports (existing boxes keep their storage and ports)
@@ -42,8 +42,44 @@ From now on you can go into any git repository and run:
  - `aibox down` to gracefully stop the VM and its proxy
  - `aibox repoinit` to set up the git remote inside the VM and a working copy for the agent
  - `aibox connect` to connect to the VM over SSH to work on your project
- - `aibox ssh [OPTIONS] [-- COMMAND ...]` to open a plain SSH session without syncing configuration
+ - `aibox ssh [OPTIONS] [-- COMMAND ...]` to open a plain SSH session or run a command
  - `aibox forward PORT [PORT ...]` to access VM services from the host
+
+### Post-up hook
+
+`aibox connect` now only connects. To customize guests, install a trusted host
+script as `${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/post-up`. If it is
+executable, `aibox up` waits for SSH and runs it once per boot, before optional
+Herdr registration. Reconnecting does not rerun it. No hook is required.
+
+The script runs **on the host** in the aibox configuration directory, not in
+the project. It receives:
+
+- `AIBOX_PROJECT`: absolute path to the host repository root
+- `AIBOX_SSH_HOST`: `agent@localhost`
+- `AIBOX_SSH_PORT`: the box's forwarded SSH port
+
+For the former tmux, Neovim and Git identity setup, review and adapt
+[`examples/post-up`](examples/post-up), then install it from this repository:
+
+```sh
+install -Dm700 examples/post-up "${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/post-up"
+```
+
+The example mirrors dotfiles with `rsync --delete` (including tmux symlink
+targets), runs TPM if installed and fills missing guest Git identity fields
+from the host's global Git config. It does not enable plaintext Git credential
+storage or change other Git preferences. Existing guest settings persist.
+The last line shows how to copy a guest-specific `.zshrc` for interactive Zsh
+sessions. Exporting variables in the host hook alone won't set them in the VM.
+
+The same hook runs for **every project**. Keep it outside checkouts and guest
+workspaces. Only share data with intended boxes: the guest can read and copy
+anything you send, and its home directory persists across boots.
+
+If SSH isn't ready within about 30 seconds or the hook exits unsuccessfully,
+`aibox up` fails before Herdr registration but leaves the VM running. Inspect
+with `aibox ssh`, fix the problem, then run `aibox down` and `aibox up`.
 
 ### Accessing VM services
 
