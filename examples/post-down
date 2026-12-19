@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -x ./hooks/herdr-machine ]]; then
+    ./hooks/herdr-machine down || echo 'Warning: could not clean up Herdr registration.' >&2
+fi

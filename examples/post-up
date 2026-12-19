@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Optional host hook. Review which files you share with each guest before installing.
+set -euo pipefail
+
+ssh_opts=(-p "$AIBOX_SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+
+# These mirrors delete guest-only files. -L also copies the targets of tmux symlinks.
+if [[ -d $config/tmux ]]; then
+    rsync -avL --delete --mkpath -e "ssh ${ssh_opts[*]}" \
+        "$config/tmux/" "$AIBOX_SSH_HOST:.config/tmux/"
+    ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" '
+        installer=./.config/tmux/plugins/tpm/bin/install_plugins
+        if test -x "$installer"; then "$installer"; fi'
+fi
+if [[ -d $config/nvim ]]; then
+    rsync -av --delete --mkpath -e "ssh ${ssh_opts[*]}" \
+        "$config/nvim/" "$AIBOX_SSH_HOST:.config/nvim/"
+fi
+
+# Send identity values as data, not remote shell commands.
+for key in user.name user.email; do
+    if value=$(git -C "$AIBOX_PROJECT" config --global --includes --get "$key"); then
+        printf '%s\n' "$value" | ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" "
+            IFS= read -r value &&
+            (git config --global --get $key >/dev/null || git config --global $key \"\$value\")"
+    fi
+done
+
+# Preserve the former connect defaults. Git's store helper saves credentials in plaintext.
+ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" "
+    git config --global credential.helper store &&
+    git config --global credential.useHttpPath true &&
+    git config --global core.commentChar '*'"
+
+# Optional: install a guest-specific interactive shell configuration.
+# ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" 'cat > ~/.zshrc' < "$config/aibox/zshrc"
+
+if [[ -x ./hooks/herdr-machine ]]; then
+    ./hooks/herdr-machine up || echo 'Warning: Herdr registration failed. Check jq, SSH access and the Herdr server.' >&2
+fi

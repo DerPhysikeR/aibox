@@ -33,37 +33,6 @@ init() {
     echo $proxy_port > "$local_config/proxy_port"
 }
 
-herdr_machine() {
-    command -v herdr >/dev/null || return 0
-    local parent label target="ssh://agent@localhost:$ssh_port" ids id
-    parent=$(dirname "$project")
-    if [[ $parent == "$HOME" || $parent == "$HOME"/* ]]; then
-        parent="~${parent#"$HOME"}"
-    fi
-    label="$name ($parent)"
-
-    # Herdr allows duplicate labels and removes machines only by profile ID.
-    ids=$(timeout 5 herdr machine list --json | jq -r --arg label "$label" --arg target "$target" \
-        '.[] | select(.label == $label and .target == $target and .session == "default") | .id') || return 1
-    if [[ -n $ids ]]; then
-        [[ $1 == down ]] || return 0
-        while read -r id; do
-            timeout 5 herdr machine remove "$id" || return 1
-        done <<<"$ids"
-        return 0
-    fi
-    [[ $1 == up ]] || return 0
-
-    # QEMU opens the forwarded port before sshd or the Herdr service is ready.
-    local deadline=$((SECONDS + 30))
-    until timeout 3 ssh -n -o BatchMode=yes -p "$ssh_port" agent@localhost \
-        'systemctl is-active --quiet herdr.service' 2>/dev/null; do
-        (( SECONDS < deadline )) || return 1
-        sleep 1
-    done
-    timeout 30 herdr machine add "$target" --label "$label" --remote-session default </dev/null
-}
-
 up() {
     local net_restrict="restrict=on,"
     if [[ "${1:-}" == "--no-restrict" ]]; then
@@ -135,6 +104,12 @@ down() {
     [[ -e $local_qemu_pid ]] || return 0
     local pid
     pid=$(<"$local_qemu_pid")
+    if [[ ${1:-} != --skip-pre-down ]] && kill -0 "$pid" 2>/dev/null; then
+        if ! run_hook pre-down 9>&-; then
+            echo 'pre-down failed; shutdown aborted. Fix the hook or run aibox down --skip-pre-down.' >&2
+            return 1
+        fi
+    fi
     if [[ -S $local_config/monitor.sock ]]; then
         # ACPI power button: works even if SSH refused to start.
         (cd "$local_config" && printf 'system_powerdown\n' | timeout 2 nc -U monitor.sock >/dev/null) || :
@@ -152,45 +127,26 @@ down() {
     rm -f "$proxy_pidfile" "$local_qemu_pid" "$local_config/running-image"
 }
 
-connect() {
-   rsync -avL \
-       --delete \
-       --mkpath \
-       -e "ssh $ssh_opts" \
-       "$HOME/.config/tmux/" \
-       "agent@localhost:.config/tmux/"
-   ssh $ssh_opts agent@localhost \
-       "./.config/tmux/plugins/tpm/bin/install_plugins"
-   rsync -av \
-       --delete \
-       --mkpath \
-       -e "ssh $ssh_opts" \
-       "$HOME/.config/nvim/" \
-       "agent@localhost:.config/nvim/"
+wait_for_ssh() {
+    local deadline=$((SECONDS + 30))
+    until timeout 3 ssh -n -o BatchMode=yes $ssh_opts agent@localhost true 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo 'Timed out waiting for SSH before post-up.' >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
 
-    git_name=$(git config --get user.name)
-    git_email=$(git config --get user.email)
-    
-    printf -v quoted_name '%q' "$git_name"
-    printf -v quoted_email '%q' "$git_email"
-    
-    ssh $ssh_opts agent@localhost "
-        git config --global --get user.name >/dev/null 2>&1 ||
-            git config --global user.name $quoted_name
-    
-        git config --global --get user.email >/dev/null 2>&1 ||
-            git config --global user.email $quoted_email
-
-        git config --global credential.helper store
-        git config --global credential.useHttpPath true
-        git config --global core.commentChar '*'
-    "
-
-    if [[ -n "${TMUX:-}" ]]; then
-        ssh $ssh_opts agent@localhost
-    else
-        kitty +kitten ssh --kitten interpreter=sh $ssh_opts agent@localhost
+run_hook() {
+    local hook=$global_config/hooks/$1
+    # Never resolve a hook relative to the project or its workspace.
+    [[ $hook == /* && -f $hook && -x $hook ]] || return 0
+    if [[ $1 == post-up ]]; then
+        wait_for_ssh || return 1
     fi
+    (cd "$global_config" && AIBOX_PROJECT="$project" AIBOX_SSH_HOST=agent@localhost \
+        AIBOX_SSH_PORT="$ssh_port" "$hook")
 }
 
 repoinit() {
@@ -232,7 +188,7 @@ forward() {
 }
 
 usage() {
-    echo "Usage: aibox {init|up [--no-restrict]|down|connect|repoinit|ssh [OPTIONS] [-- COMMAND ...]|forward PORT [PORT ...]}"
+    echo "Usage: aibox {init|up [--no-restrict]|down [--skip-pre-down]|repoinit|ssh [OPTIONS] [-- COMMAND ...]|forward PORT [PORT ...]}"
 }
 
 case "${1:-}" in
@@ -248,11 +204,18 @@ case "${1:-}" in
         ;;
     up)
         up "${2:-}"
-        herdr_machine up 9>&- || echo 'Warning: VM started, but Herdr registration failed. Check jq, SSH access and the Herdr server.' >&2
+        if ! run_hook post-up 9>&-; then
+            echo 'Post-up hook failed. VM still running; inspect with aibox ssh, then run aibox down and retry.' >&2
+            exit 1
+        fi
         ;;
     down)
-        down
-        herdr_machine down || echo 'Warning: could not clean up Herdr registration.' >&2
+        if (( $# > 2 )) || [[ $# == 2 && $2 != --skip-pre-down ]]; then usage >&2; exit 1; fi
+        down "${2:-}"
+        if ! run_hook post-down 9>&-; then
+            echo 'post-down failed. VM stopped; run aibox down again to retry cleanup.' >&2
+            exit 1
+        fi
         ;;
     ssh)
         shift
@@ -261,9 +224,6 @@ case "${1:-}" in
     forward)
         shift
         forward "$@"
-        ;;
-    connect)
-        connect
         ;;
     repoinit)
         repoinit
