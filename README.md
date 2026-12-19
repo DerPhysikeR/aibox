@@ -88,6 +88,38 @@ The same hook runs for **every project**. Keep it outside checkouts and guest
 workspaces. Only share data with intended boxes: the guest can read and copy
 anything you send, and its home directory persists across boots.
 
+### Optional session archive
+
+To keep Pi and Claude Code transcripts after deleting a workspace, install
+[`examples/pre-down`](examples/pre-down) on the host. It uses `rsync` over SSH,
+GNU coreutils and `cmp`. If you already have a `pre-down` hook, call the example
+from it instead of overwriting it.
+
+```sh
+install -Dm700 examples/pre-down "${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/pre-down"
+```
+
+Finish your agent sessions before `aibox down`: the hook copies files **before**
+shutdown and cannot capture later writes. It prints the host archive directory,
+`${XDG_DATA_HOME:-$HOME/.local/share}/aibox/sessions/<project>-<hash>/`. The hash
+uses the absolute host project path, so same-named checkouts stay separate and
+moving a project starts a new archive. Under that directory the hook mirrors
+only regular `*.jsonl` files from the default guest paths `.pi/agent/sessions/`
+and `.claude/projects/`, including nested sessions. Missing directories are fine;
+symlinks and custom session locations are not followed.
+
+Unchanged sessions are skipped. Appends update the same file. If a transcript
+is shortened or rewritten, its prior version is kept with a `.~N~` suffix.
+Deleting guest files never removes archived copies. A failed transfer aborts
+shutdown before publishing changes. Fix the problem and retry `aibox down`;
+`--skip-pre-down` skips the archive. Verify the expected files on the host
+before deleting a workspace, especially after a crash or a skipped hook.
+
+**Treat transcripts as private, untrusted data.** They can contain source code,
+secrets and tool output. The hook creates private directories and files but does
+not encrypt, redact or expire them. Keep the archive outside the guest workspace
+and remove old copies manually when no longer needed.
+
 ### Accessing VM services
 
 If a web server is listening on `127.0.0.1:8000` inside the VM, run
