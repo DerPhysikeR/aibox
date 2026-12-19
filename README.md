@@ -76,8 +76,11 @@ install -Dm700 examples/post-up "${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/p
 
 The example mirrors dotfiles with `rsync --delete` (including tmux symlink
 targets), runs TPM if installed and fills missing guest Git identity fields
-from the host's global Git config. It does not enable plaintext Git credential
-storage or change other Git preferences. Existing guest settings persist.
+from the host's global Git config. Like the former `connect` command, it sets
+`credential.helper=store`, `credential.useHttpPath=true` and `core.commentChar=*`
+in the guest on each run. **Git stores credentials in plaintext** in the persistent
+guest home. Use placeholders only, or remove the `store` setting from the hook
+and unset it in any guest where it was already applied.
 A commented line shows how to copy a guest-specific `.zshrc` for interactive Zsh
 sessions. Exporting variables in the host hook alone won't set them in the VM.
 

@@ -27,6 +27,12 @@ for key in user.name user.email; do
     fi
 done
 
+# Preserve the former connect defaults. Git's store helper saves credentials in plaintext.
+ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" "
+    git config --global credential.helper store &&
+    git config --global credential.useHttpPath true &&
+    git config --global core.commentChar '*'"
+
 # Optional: install a guest-specific interactive shell configuration.
 # ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" 'cat > ~/.zshrc' < "$config/aibox/zshrc"
 

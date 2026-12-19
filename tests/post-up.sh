@@ -37,6 +37,9 @@ git -C "$AIBOX_PROJECT" config --local user.email local@example.com
 [[ -f $GUEST/plugins-installed && -f $GUEST/.config/nvim/init.lua ]]
 [[ $(git config --file "$GUEST/.gitconfig" user.name) == 'Example $(exit 1) User' ]]
 [[ $(git config --file "$GUEST/.gitconfig" user.email) == team@example.com ]]
+[[ $(git config --file "$GUEST/.gitconfig" credential.helper) == store ]]
+[[ $(git config --file "$GUEST/.gitconfig" credential.useHttpPath) == true ]]
+[[ $(git config --file "$GUEST/.gitconfig" core.commentChar) == '*' ]]
 git config --file "$GUEST/.gitconfig" user.name 'Guest User'
 "$hook"
 [[ $(git config --file "$GUEST/.gitconfig" user.name) == 'Guest User' ]]
