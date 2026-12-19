@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Archive default Pi and Claude Code transcripts, not their configuration.
+set -euo pipefail
+umask 077
+
+root=${XDG_DATA_HOME:-$HOME/.local/share}/aibox/sessions
+[[ $root == /* ]] || { echo 'Expected an absolute archive location.' >&2; exit 1; }
+[[ $AIBOX_SSH_PORT =~ ^[0-9]+$ ]] || { echo 'Invalid SSH port.' >&2; exit 1; }
+key=$(printf %s "$AIBOX_PROJECT" | sha256sum)
+archive=$root/${AIBOX_PROJECT##*/}-${key:0:16}
+mkdir -p -- "$archive"
+stage=$(mktemp -d "$archive/.incoming.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+# Start at the guest home so absent providers are fine and directory symlinks
+# are not followed. Transfer only changed regular files, never guest links.
+rsync -rtc --quiet --prune-empty-dirs --chmod=Du=rwx,Dgo=,Fu=rw,Fgo= \
+    --compare-dest="$archive" \
+    -e "ssh -p $AIBOX_SSH_PORT -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+    --include='/.pi/' --include='/.pi/agent/' --include='/.pi/agent/sessions/' \
+    --include='/.pi/agent/sessions/**/' --include='/.pi/agent/sessions/**.jsonl' \
+    --include='/.claude/' --include='/.claude/projects/' \
+    --include='/.claude/projects/**/' --include='/.claude/projects/**.jsonl' \
+    --exclude='*' "$AIBOX_SSH_HOST:./" "$stage/"
+
+# Publish only after a successful transfer. Appends replace the shorter copy;
+# if a session was rewritten or truncated, retain its old contents as .~N~.
+find "$stage" -type f -name '*.jsonl' -print0 | while IFS= read -r -d '' file; do
+    dest=$archive/${file#"$stage"/}
+    mkdir -p -- "${dest%/*}"
+    if [[ -f $dest ]] && ! cmp -s -n "$(stat -c %s -- "$dest")" -- "$dest" "$file"; then
+        mv -T --backup=numbered -- "$file" "$dest"
+    else
+        mv -fT -- "$file" "$dest"
+    fi
+done
+printf 'Session archive: %s\n' "$archive"
