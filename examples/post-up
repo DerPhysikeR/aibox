@@ -20,7 +20,7 @@ fi
 
 # Send identity values as data, not remote shell commands.
 for key in user.name user.email; do
-    if value=$(git config --global --get "$key"); then
+    if value=$(git -C "$AIBOX_PROJECT" config --global --includes --get "$key"); then
         printf '%s\n' "$value" | ssh "${ssh_opts[@]}" "$AIBOX_SSH_HOST" "
             IFS= read -r value &&
             (git config --global --get $key >/dev/null || git config --global $key \"\$value\")"

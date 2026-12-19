@@ -27,11 +27,16 @@ printf '#!/bin/sh\ntouch plugins-installed\n' > "$installer"
 chmod +x "$installer"
 touch "$XDG_CONFIG_HOME/nvim/init.lua"
 git config --global user.name 'Example $(exit 1) User'
-git config --global user.email user@example.com
+export AIBOX_PROJECT="$HOME/team/my project"
+git init -q "$AIBOX_PROJECT"
+git config --global user.email default@example.com
+git config --global "includeIf.gitdir:$HOME/team/.path" "$HOME/team.gitconfig"
+git config --file "$HOME/team.gitconfig" user.email team@example.com
+git -C "$AIBOX_PROJECT" config --local user.email local@example.com
 "$hook"
 [[ -f $GUEST/plugins-installed && -f $GUEST/.config/nvim/init.lua ]]
 [[ $(git config --file "$GUEST/.gitconfig" user.name) == 'Example $(exit 1) User' ]]
-[[ $(git config --file "$GUEST/.gitconfig" user.email) == user@example.com ]]
+[[ $(git config --file "$GUEST/.gitconfig" user.email) == team@example.com ]]
 git config --file "$GUEST/.gitconfig" user.name 'Guest User'
 "$hook"
 [[ $(git config --file "$GUEST/.gitconfig" user.name) == 'Guest User' ]]
