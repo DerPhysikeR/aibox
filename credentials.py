@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -28,6 +29,7 @@ class Rule(NamedTuple):
     command: list[str]
     headers: dict[str, set[str]]
     basic_auth: bool
+    cache_ttl: int | None
 
 
 def unique_object(pairs):
@@ -46,7 +48,10 @@ def normalize(name, value):
 
 
 def parse_rule(entry):
-    if not isinstance(entry, dict) or entry.keys() - {'command', 'headers', 'basic_auth'}:
+    if not isinstance(entry, dict) or entry.keys() - {'command', 'headers', 'basic_auth', 'cache_ttl'}:
+        raise ValueError
+    ttl = entry.get('cache_ttl')
+    if 'cache_ttl' in entry and (type(ttl) is not int or ttl < 0):
         raise ValueError
     argv = entry.get('command')
     if not isinstance(argv, list) or not argv or not all(
@@ -75,7 +80,7 @@ def parse_rule(entry):
             parsed[name].add(value)
     if basic:
         parsed.setdefault('authorization', set())
-    return Rule(argv, parsed, basic)
+    return Rule(argv, parsed, basic, ttl)
 
 
 def load_rules(path):
@@ -110,15 +115,23 @@ token_cache = {}
 
 
 def token_for(endpoint):
-    if endpoint not in token_cache:
-        result = subprocess.run(rules[endpoint].command, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                cwd=Path.home(), timeout=10, check=True)
-        token = result.stdout.removesuffix(b'\n').removesuffix(b'\r')
-        if not re.fullmatch(rb'[!-~]+', token):
-            raise ValueError
-        token_cache[endpoint] = token.decode('ascii')
-    return token_cache[endpoint]
+    rule = rules[endpoint]
+    if endpoint in token_cache:
+        token, cached_at = token_cache[endpoint]
+        if rule.cache_ttl is None or time.monotonic() - cached_at < rule.cache_ttl:
+            return token
+        del token_cache[endpoint]
+
+    result = subprocess.run(rule.command, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            cwd=Path.home(), timeout=10, check=True)
+    raw = result.stdout.removesuffix(b'\n').removesuffix(b'\r')
+    if not re.fullmatch(rb'[!-~]+', raw):
+        raise ValueError
+    token = raw.decode('ascii')
+    if rule.cache_ttl != 0:
+        token_cache[endpoint] = (token, time.monotonic())
+    return token
 
 
 def replace_basic(value, endpoint):
