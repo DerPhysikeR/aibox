@@ -233,6 +233,14 @@ Move each array into `command`, remove `git_username`, and enable `headers`,
 `basic_auth`, or both. No authentication formats are enabled implicitly.
 Restart the box to reload rules and clear cached credentials.
 
+By default, the proxy caches each credential until it stops. Add `"cache_ttl": 900`
+to an endpoint rule to reuse the result for 900 seconds after lookup. The next
+matching request after expiry runs the command again. Set `cache_ttl` to `0`
+to run the command for every matching header. Only nonnegative integer seconds
+are accepted. For expiring tokens, choose a TTL shorter than the minimum remaining
+lifetime guaranteed by the command. If lookup fails, the proxy returns HTTP 502
+instead of reusing an expired token.
+
 Each header maps to a nonempty list of complete values containing exactly one
 `AIBOX_AUTH_TOKEN`. For example, `"X-API-Key": ["AIBOX_AUTH_TOKEN"]` enables
 an API key header. Use printable ASCII without surrounding whitespace. Header

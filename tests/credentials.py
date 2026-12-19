@@ -141,6 +141,40 @@ class Injection(unittest.TestCase):
                 self.assertEqual(addon.token_for(('other.example.com', 443)), 'other')
             self.assertEqual(run.call_count, 3)
 
+    def test_cache_ttl(self):
+        endpoint = (self.req.host, self.req.port)
+        addon.rules[endpoint] = addon.parse_rule({'command': ['cmd'], 'basic_auth': True, 'cache_ttl': 10})
+        with patch.object(addon.time, 'monotonic', return_value=100) as clock, \
+                patch.object(addon.subprocess, 'run', side_effect=[NS(stdout=b'first'), NS(stdout=b'next')]):
+            self.assertEqual(addon.token_for(endpoint), 'first')
+            clock.return_value = 109
+            self.assertEqual(addon.token_for(endpoint), 'first')
+            clock.return_value = 110
+            self.assertEqual(addon.token_for(endpoint), 'next')
+            self.assertEqual(addon.token_for(endpoint), 'next')
+
+    def test_zero_ttl(self):
+        endpoint = (self.req.host, self.req.port)
+        addon.rules[endpoint] = addon.parse_rule({'command': ['cmd'], 'basic_auth': True, 'cache_ttl': 0})
+        with patch.object(addon.subprocess, 'run', side_effect=[NS(stdout=b'first'), NS(stdout=b'next')]):
+            self.assertEqual(addon.token_for(endpoint), 'first')
+            self.assertEqual(addon.token_for(endpoint), 'next')
+            self.assertNotIn(endpoint, addon.token_cache)
+
+    def test_expired_lookup_fails_closed_and_retries(self):
+        endpoint = (self.req.host, self.req.port)
+        addon.rules[endpoint] = addon.rules[endpoint]._replace(cache_ttl=10)
+        self.req.headers['private-token'] = addon.PLACEHOLDER
+        with patch.object(addon.time, 'monotonic', return_value=100) as clock, \
+                patch.object(addon.subprocess, 'run', side_effect=[NS(stdout=b'old'), OSError(), NS(stdout=b'new')]):
+            self.assertEqual(addon.token_for(endpoint), 'old')
+            clock.return_value = 111
+            addon.requestheaders(self.flow)
+            self.assertEqual(self.flow.response, 502)
+            self.assertEqual(self.req.headers['private-token'], addon.PLACEHOLDER)
+            self.assertNotIn(endpoint, addon.token_cache)
+            self.assertEqual(addon.token_for(endpoint), 'new')
+
     def test_scope(self):
         self.req.headers['private-token'] = addon.PLACEHOLDER
         with patch.object(addon.subprocess, 'run') as run:
@@ -178,6 +212,7 @@ class Injection(unittest.TestCase):
             ['cmd'], {'command': ['cmd']}, dict(valid, git_username='user'),
             dict(valid, basic_auth=1), dict(valid, command=[]), dict(valid, headers=[]),
         ])
+        configs.extend({'example.com': dict(valid, cache_ttl=ttl)} for ttl in [-1, True, False, None, 1.5, '60'])
         for config in configs:
             with self.subTest(config=config), self.assertRaises(ValueError):
                 addon.load_rules(Mock(read_text=Mock(return_value=json.dumps(config))))
