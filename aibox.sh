@@ -60,10 +60,20 @@ up() {
     fi
     local credentials="$local_config/credentials.json"
     local -a credential_args=()
+    # A project file replaces all defaults. A dangling symlink is not an opt-out.
+    if [[ ! -e $credentials && ! -L $credentials ]]; then
+        credentials="$global_config/credentials.json"
+    fi
     if [[ -e $credentials || -L $credentials ]]; then
-        [[ -f $credentials && ! -L $credentials && ! -L $local_config ]] || { echo 'Expected a regular .aibox/credentials.json file.' >&2; return 1; }
+        if [[ ! -f $credentials || -L $credentials || -L $local_config ]]; then
+            echo "Expected a regular credentials file and non-symlink .aibox directory: $credentials" >&2
+            return 1
+        fi
+        echo "Using credentials: $credentials"
         export AIBOX_CREDENTIALS="$credentials"
         credential_args=(-s "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/credentials.py" --set ssl_insecure=false)
+    else
+        echo 'No credential file configured.'
     fi
     nohup mitmdump "${credential_args[@]}" --listen-host 127.0.0.1 --listen-port "$proxy_port" \
         --set "confdir=$proxy_ca_dir" --set flow_detail=0 --set onboarding=false \

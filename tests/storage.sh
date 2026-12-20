@@ -10,8 +10,16 @@ mkdir -p "$tmp/bin" "$config/mitmproxy" "$config/workspace-image"
 printf test > "$config/mitmproxy/mitmproxy-ca.pem"
 touch "$config/workspace-image/nixos.qcow2"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/nix-store"
-printf '#!/bin/sh\nexec sleep 60\n' > "$tmp/bin/mitmdump"
-printf '#!/bin/sh\ntest -f .aibox/mitmdump.pid\n' > "$tmp/bin/nc"
+cat > "$tmp/bin/mitmdump" <<'SH'
+#!/bin/sh
+if [ "$1" = -s ]; then
+    echo "${AIBOX_CREDENTIALS:?}" > "$HOME/selected"
+else
+    echo none > "$HOME/selected"
+fi
+exec sleep 60
+SH
+printf '#!/bin/sh\ntest -f .aibox/mitmdump.pid && test -s "$HOME/selected"\n' > "$tmp/bin/nc"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > args\necho 99999999 > qemu.pid\n' > "$tmp/bin/qemu-system-x86_64"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$HOME/ssh-args"\n' > "$tmp/bin/ssh"
 printf '[]\n' > "$tmp/machines"
@@ -65,11 +73,27 @@ echo original > .aibox/workspace/keep
 ports=$(cksum .aibox/*_port)
 "$launcher" init
 [[ $(cksum .aibox/*_port) == "$ports" && $(<.aibox/workspace/keep) == original ]]
+# Check the path passed to the proxy, not just the startup message.
+check_credentials() {
+    rm -f "$tmp/selected"
+    "$launcher" up > "$tmp/startup"
+    [[ ! -e $tmp/ssh-args && $(<"$tmp/machines") == '[]' ]]
+    "$launcher" down
+    rm -f "$tmp/ssh-args"
+    [[ $(<"$tmp/selected") == "$1" ]]
+    if [[ $1 != none ]]; then grep -Fxq "Using credentials: $1" "$tmp/startup"; fi
+}
+check_credentials none
+printf '{}\n' > "$config/credentials.json"
+check_credentials "$config/credentials.json"
+ln -s missing .aibox/credentials.json
+if "$launcher" up 2>/dev/null; then exit 1; fi
+rm .aibox/credentials.json
 printf '{}\n' > .aibox/credentials.json
+check_credentials "$PWD/.aibox/credentials.json"
+rm "$config/credentials.json"
 if "$launcher" connect 2>/dev/null; then exit 1; fi
-"$launcher" up
-[[ ! -e $tmp/ssh-args && $(<"$tmp/machines") == '[]' ]]
-"$launcher" down
+check_credentials "$PWD/.aibox/credentials.json"
 
 # Herdr integration is entirely opt-in.
 mkdir "$config/hooks"
