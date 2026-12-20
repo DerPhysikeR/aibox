@@ -7,7 +7,8 @@ An isolated environment for secure local AI development.
 Required dependencies:
 
 - qemu-system-x86_64 with KVM and virtfs (9p) support
-- Nix (to build and pin workspace images), `flock`, a host filesystem with user xattr support
+- Nix (to build and pin workspace images), a host filesystem with user xattr support
+- Python 3.8 or newer (standard library only for the launcher)
 - ssh
 - git
 - mitmproxy (`mitmdump`)

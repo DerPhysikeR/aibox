@@ -41,7 +41,29 @@ esac
 SH
 chmod +x "$tmp/bin/"*
 
+# Exercise the installed entry point and both repoinit remote paths without a VM.
+(cd "${launcher%/*}" && ./install.sh)
 cd "$tmp"
+git init -q sample
+(
+    cd sample
+    REAL_GIT=$(command -v git)
+    export REAL_GIT
+    cat > "$tmp/bin/git" <<'SH'
+#!/bin/sh
+if [ "$1" = push ]; then echo "$*" >> "$HOME/pushes"; exit 0; fi
+exec "$REAL_GIT" "$@"
+SH
+    chmod +x "$tmp/bin/git"
+    "$HOME/.local/bin/aibox" repoinit
+    [[ $(git remote get-url aibox) == ssh://agent@localhost:2222/home/agent/.remotes/sample.git ]]
+    "$launcher" init
+    "$launcher" repoinit
+    [[ $(git remote get-url aibox) == "ssh://agent@localhost:$(<.aibox/ssh_port)/home/agent/.remotes/sample.git" ]]
+    [[ $(<"$HOME/pushes") == $'push aibox main\npush aibox main' ]]
+    [[ $(tail -1 "$HOME/ssh-args") == 'cd ~ && git clone ~/.remotes/sample.git sample' ]]
+    rm "$tmp/bin/git"
+)
 git init -q 'projects/examples/my project'
 cd 'projects/examples/my project'
 "$launcher" init
@@ -69,6 +91,12 @@ for invalid in 0 65536 -1 abc 80:90; do
 done
 [[ ! -e $tmp/ssh-args ]]
 
+# A concurrent lifecycle command must not modify the project.
+if flock .aibox/launcher.lock "$launcher" init 2> "$tmp/error"; then exit 1; fi
+grep -Fxq 'Another launcher operation is in progress.' "$tmp/error"
+if "$launcher" down --unknown 2> "$tmp/error"; then exit 1; fi
+grep -q '^Usage: aibox' "$tmp/error"
+
 echo original > .aibox/workspace/keep
 ports=$(cksum .aibox/*_port)
 "$launcher" init
@@ -95,12 +123,31 @@ rm "$config/credentials.json"
 if "$launcher" connect 2>/dev/null; then exit 1; fi
 check_credentials "$PWD/.aibox/credentials.json"
 
+# A failed launch releases the proxy and image root and preserves QEMU's status.
+cat > "$tmp/bin/nix-store" <<'SH'
+#!/bin/sh
+touch "$2"
+SH
+mv "$tmp/bin/qemu-system-x86_64" "$tmp/qemu"
+printf '#!/bin/sh\nexit 42\n' > "$tmp/bin/qemu-system-x86_64"
+chmod +x "$tmp/bin/qemu-system-x86_64"
+status=0
+"$launcher" up || status=$?
+[[ $status == 42 && ! -e .aibox/mitmdump.pid && ! -e .aibox/running-image ]]
+mv "$tmp/qemu" "$tmp/bin/qemu-system-x86_64"
+"$launcher" up --no-restrict
+grep -Fq 'hostfwd=tcp:' .aibox/args
+if grep -Fq 'restrict=on' .aibox/args; then exit 1; fi
+"$launcher" down
+[[ ! -e .aibox/running-image ]]
+
 # Herdr integration is entirely opt-in.
 mkdir "$config/hooks"
 cp "${launcher%/*}/examples/"{post-up,post-down,herdr-machine} "$config/hooks/"
 "$launcher" up
 grep -Fxq "file=$config/workspace-image/nixos.qcow2,format=qcow2,if=virtio,snapshot=on" .aibox/args
 grep -Fxq 'type=1,product=aibox-workspace' .aibox/args
+grep -Fq 'restrict=on,guestfwd=' .aibox/args
 grep -Fq "path=$PWD/.aibox/workspace," .aibox/args
 jq -e '.[0].label == "my project (~/projects/examples)"' "$tmp/machines" >/dev/null
 jq '.[0].id = "manual"' "$tmp/machines" > "$tmp/manual"
