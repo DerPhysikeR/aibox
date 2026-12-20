@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Workspace and QEMU argument regression tests. No VM or Nix build needed.
 set -euo pipefail
-launcher=$(realpath "$(dirname "$0")/../aibox.sh")
+launcher=$(realpath "$(dirname "$0")/../aibox.py")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp XDG_CONFIG_HOME=$tmp/config PATH=$tmp/bin:$PATH

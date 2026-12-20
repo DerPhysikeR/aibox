@@ -18,7 +18,7 @@ optional dependencies:
 - rsync
 - Herdr CLI and jq for the optional Herdr example hooks
 
-1. Run `./install.sh`
+1. Run `./install.sh`. If upgrading from the Bash launcher, rerun it to point the `aibox` symlink at `aibox.py`.
 2. Generate a dedicated signing CA **on the host**, from this repository's root:
    ```bash
    ca_dir="${XDG_CONFIG_HOME:-$HOME/.config}/aibox/mitmproxy"

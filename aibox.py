@@ -1,3 +1,4 @@
+#!/usr/bin/env -S python3 -I
 """Project-local aibox launcher."""
 
 import errno
