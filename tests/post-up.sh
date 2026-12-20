@@ -41,5 +41,21 @@ git -C "$AIBOX_PROJECT" config --local user.email local@example.com
 [[ $(git config --file "$GUEST/.gitconfig" credential.useHttpPath) == true ]]
 [[ $(git config --file "$GUEST/.gitconfig" core.commentChar) == '*' ]]
 git config --file "$GUEST/.gitconfig" user.name 'Guest User'
+
+# The optional overlay wins over the mirrors without pruning the guest home.
+overlay=$XDG_CONFIG_HOME/aibox/agent
+mkdir -p "$overlay"/{.local/bin,.config/nvim}
+printf 'new\n' > "$overlay/.zshrc"
+printf 'old\n' > "$GUEST/.zshrc"
+touch -r "$overlay/.zshrc" "$GUEST/.zshrc"
+printf 'guest\n' > "$overlay/.config/nvim/init.lua"
+printf '#!/bin/sh\n' > "$HOME/tool"
+chmod +x "$HOME/tool"
+ln -s "$HOME/tool" "$overlay/.local/bin/tool"
+touch "$GUEST/keep"
 "$hook"
+cmp "$overlay/.zshrc" "$GUEST/.zshrc"
+cmp "$overlay/.config/nvim/init.lua" "$GUEST/.config/nvim/init.lua"
+[[ -f $GUEST/keep && -x $GUEST/.local/bin/tool && ! -L $GUEST/.local/bin/tool ]]
+cmp "$HOME/tool" "$GUEST/.local/bin/tool"
 [[ $(git config --file "$GUEST/.gitconfig" user.name) == 'Guest User' ]]

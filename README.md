@@ -74,15 +74,24 @@ For the former tmux, Neovim and Git identity setup, review and adapt
 install -Dm700 examples/post-up "${XDG_CONFIG_HOME:-$HOME/.config}/aibox/hooks/post-up"
 ```
 
-The example mirrors dotfiles with `rsync --delete` (including tmux symlink
+The example mirrors tmux and Neovim with `rsync --delete` (including tmux symlink
 targets), runs TPM if installed and fills missing guest Git identity fields
 from the host's global Git config. Like the former `connect` command, it sets
 `credential.helper=store`, `credential.useHttpPath=true` and `core.commentChar=*`
 in the guest on each run. **Git stores credentials in plaintext** in the persistent
 guest home. Use placeholders only, or remove the `store` setting from the hook
 and unset it in any guest where it was already applied.
-A commented line shows how to copy a guest-specific `.zshrc` for interactive Zsh
-sessions. Exporting variables in the host hook alone won't set them in the VM.
+
+To provision guest-specific files, create `agent/` alongside `hooks/` in
+`${XDG_CONFIG_HOME:-$HOME/.config}/aibox/`. For example, `agent/.zshrc` becomes
+`/home/agent/.zshrc`, and `agent/.local/bin/tool` becomes `/home/agent/.local/bin/tool`.
+The example overlays this directory after the mirrors and before Git setup and
+Herdr registration. It replaces matching files and preserves executable bits.
+Unlike the mirrors, the overlay doesn't delete unrelated files. Removing a file
+from `agent/` won't remove an existing guest copy.
+
+**Symlinks are followed on the host.** Check their targets before sharing;
+don't include credentials or link entire profiles containing tokens.
 
 The same hook runs for **every project**. Keep it outside checkouts and guest
 workspaces. Only share data with intended boxes: the guest can read and copy
