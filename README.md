@@ -208,9 +208,24 @@ a VM using QEMU. In restricted mode, the guest's only network exit is a local
 HTTPS interception is enabled; there is no domain allowlist. Clients that ignore
 system roots or pin certificates may not work.
 
-### Optional per-project HTTPS tokens
+### Optional HTTPS tokens
 
-After `aibox init`, create `.aibox/credentials.json` in your project root. Map each
+`aibox up` reports which host-side credential file it selects:
+
+1. `.aibox/credentials.json` in the project root, if present.
+2. Otherwise, `${XDG_CONFIG_HOME:-$HOME/.config}/aibox/credentials.json`, if present.
+3. Otherwise, credential injection is disabled.
+
+Files are **never merged**. To opt a project out of global credentials, put
+`{}` in its `.aibox/credentials.json`. Deleting that file restores the fallback.
+Use regular files, not symlinks. An invalid or unreadable project file fails
+startup instead of falling back to global credentials.
+
+**Every box without a project file can use the global rules.** Only configure
+credentials there that you trust all such guests to use. Keep both files under
+host control: their commands run on the host.
+
+Both files use the same format. Map each
 exact HTTPS destination to a host-side command and the authentication formats
 that may use its output. A hostname
 alone means port 443 only. Use `hostname:port` for any other port. Rules and
